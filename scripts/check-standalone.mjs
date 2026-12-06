@@ -244,18 +244,24 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
   await checkPluginTabs(cdp, evaluate, chromium);
   await checkStickyPluginList(cdp, evaluate, chromium);
-  await checkStandardMenus(evaluate, chromium);
+  await checkStandardMenus(cdp, evaluate, chromium);
 }
 
-async function checkStandardMenus(evaluate, chromium) {
+async function checkStandardMenus(cdp, evaluate, chromium) {
   await evaluate(`
     document.body.innerHTML = '<style>body{margin:0}' +
       '.menu_frame {height:100vh;display:flex;background:purple}' +
       '.menu_sidebarCol {width:150px;background:navy} .menu_centerCol {flex:1}' +
       '[data-menu-material]{position:fixed;z-index:10;width:180px;height:80px;border-radius:12px;' +
-      '--dsw-menu-surface-fill: rgb(120 70 180 / 60%)}' +
+      '--dsw-menu-surface-fill: rgb(120 70 180 / 60%);--dsw-alias-interactive-bg-hover:#8765a0;' +
+      '--dsw-alias-interactive-bg-hover-danger:#b54d61;--dsw-alias-bg-base:#282333;' +
+      '--dsw-alias-label-primary:#fff;--dsw-alias-state-error-primary:#ffdbe2}' +
       '[data-menu-material] > div {position:absolute;inset:0;background:var(--dsw-menu-surface-fill)}' +
-      '[data-menu-material] > button {position:relative} [data-menu-backing]{position:fixed;pointer-events:none}' +
+      '[data-menu-material] > button {position:relative;display:block;width:100%;height:24px;border:0;' +
+      'border-radius:5px;background:transparent}' +
+      '[data-menu-material] > button:is(:hover, :focus-visible, ._selectedFill_abc_7) {' +
+      'background:var(--dsw-alias-interactive-bg-hover)}' +
+      '[data-menu-backing]{position:fixed;pointer-events:none}' +
       '</style><div class="menu_frame"><aside class="menu_sidebarCol">Sidebar</aside>' +
       '<main class="menu_centerCol">Outside the plugin page</main></div>';
     const shell = document.querySelector('.menu_frame');
@@ -268,7 +274,9 @@ async function checkStandardMenus(evaluate, chromium) {
       if (placement === 'child') element.dataset.submenuLayout = 'side';
       else if (placement !== 'custom') element.dataset.anchorSide = 'bottom';
       element.style.cssText = 'left:' + left + 'px;top:' + top + 'px;--dsh-menu-anchor:--' + id;
-      element.innerHTML = '<div aria-hidden="true"></div><button role="menuitem">Option</button>';
+      element.innerHTML = '<div aria-hidden="true"></div><button role="menuitem">Option</button>' +
+        '<button role="menuitem" class="abc_danger">Remove</button>' +
+        '<button role="menuitem" aria-disabled="true">Unavailable</button>';
       const backing = document.createElement('div');
       backing.dataset.menuBacking = '';
       backing.style.setProperty('--dsh-menu-anchor', '--' + id);
@@ -280,7 +288,16 @@ async function checkStandardMenus(evaluate, chromium) {
       backing.hasAttribute('data-dsh-native-menu-backing');
     const stockMenu = ({element, backing}) => !element.hasAttribute('data-dsh-native-glass') &&
       !backing.hasAttribute('data-dsh-native-menu-backing') && getComputedStyle(element.firstChild).visibility === 'visible';
-    const menuFrame = () => nativeFrames.filter(frame => frame.level === 2);
+    const menuFrame = () => nativeFrames.filter(frame => frame.level === 2 && frame.style === 'regular');
+    const rowFrames = () => nativeFrames.filter(frame => frame.level === 2 && frame.style === 'clear');
+    function rowColors(base) {
+      const [surface, highlight] = [menuFrame()[0].tint, rowFrames()[0].tint];
+      const mix = (rgb, [r, g, b, a]) => [r, g, b].map((v, i) => rgb[i] * (1 - a / 255) + v * a / 255);
+      const menu = mix(base, surface);
+      return [menu, mix(menu, highlight)];
+    }
+    const [option, danger, disabled] = parentMenu.element.querySelectorAll('button');
+    const nativeRow = element => element.hasAttribute('data-dsh-native-glass');
     focus(true);
   `);
   await poll(() => evaluate('menuNative(parentMenu) && menuFrame().length === 1'), 'Missing native glass outside the plugin page', chromium);
@@ -290,6 +307,33 @@ async function checkStandardMenus(evaluate, chromium) {
     !document.elementsFromPoint(230, 140).includes(shell) && document.elementsFromPoint(30, 140).includes(shell) &&
     document.elementFromPoint(120, 110).getAttribute('role') === 'menuitem'`),
     'The cutout must reveal the underlay while preserving hit testing for menu items');
+
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 135, y: 109});
+  await poll(() => evaluate('nativeRow(option) && rowFrames().length === 1'), 'The hovered menu item must have native glass', chromium);
+  const brightness = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const [darkMenu, darkHighlight] = await evaluate('rowColors([40,35,51])');
+  assert.ok(brightness(darkHighlight) - brightness(darkMenu) >= 20, 'Dark menu highlights must raise the fill brightness');
+  const darkTint = await evaluate('rowFrames()[0].tint');
+  assert.ok(darkTint[2] > darkTint[0] && darkTint[0] > darkTint[1], 'The ordinary highlight retains its purple hue');
+  assert.equal(await evaluate('getComputedStyle(option).backgroundColor'), 'rgba(0, 0, 0, 0)');
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 135, y: 130});
+  await poll(() => evaluate('!nativeRow(option) && nativeRow(danger)'), 'Moving over another row must transfer the glass', chromium);
+  const dangerTint = await evaluate('rowFrames()[0].tint');
+  assert.ok(dangerTint[0] > dangerTint[2] && dangerTint[2] > dangerTint[1], 'The danger highlight keeps its red hue');
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 135, y: 157});
+  await poll(() => evaluate('!nativeRow(danger) && !nativeRow(disabled) && rowFrames().length === 0'),
+    'Disabled menu rows must keep their original paint', chromium);
+  await evaluate('option.focus()');
+  await poll(() => evaluate('option.matches(":focus-visible") && nativeRow(option)'), 'Keyboard focus must also use native glass', chromium);
+  await evaluate('option.blur(); option.classList.add("_selectedFill_abc_7")');
+  await poll(() => evaluate('nativeRow(option) && rowFrames().length === 1'), 'Selected fill must also use native glass', chromium);
+
+  await evaluate(`parentMenu.element.style.setProperty('--dsw-menu-surface-fill', 'rgb(245 235 250 / 75%)');
+    parentMenu.element.style.setProperty('--dsw-alias-bg-base', '#fafafa');
+    parentMenu.element.style.setProperty('--dsw-alias-label-primary', '#222')`);
+  await poll(() => evaluate('menuFrame()[0]?.tint[0] > 240 && rowFrames().length === 1'), 'The open menu must update to the light palette', chromium);
+  const [lightMenu, lightHighlight] = await evaluate('rowColors([250,250,250])');
+  assert.ok(brightness(lightMenu) - brightness(lightHighlight) >= 20, 'Light menu highlights must lower the fill brightness');
 
   await evaluate(`const childMenu = openMenu('child', 295, 135, 'child');
     const customMenu = openMenu('custom', 100, 235, 'custom');`);
@@ -303,8 +347,10 @@ async function checkStandardMenus(evaluate, chromium) {
   await evaluate('childMenu.element.remove(); childMenu.backing.remove()');
   await poll(() => evaluate('menuNative(parentMenu)'), 'The parent must recover the native material after its submenu closes', chromium);
   await evaluate('focus(false)');
-  await poll(() => evaluate(`stockMenu(parentMenu) && !shell.hasAttribute('data-dsh-native-menu-cutout') && menuFrame().length === 0`),
+  await poll(() => evaluate(`stockMenu(parentMenu) && !shell.hasAttribute('data-dsh-native-menu-cutout') &&
+      menuFrame().length === 0 && rowFrames().length === 0 && !nativeRow(option)`),
     'A loss of focus must restore the stock material and drawing area', chromium);
+  assert.equal(await evaluate('getComputedStyle(option).backgroundColor'), 'rgb(135, 101, 160)');
   await evaluate("parentMenu.element.style.setProperty('--dsw-menu-surface-fill', '#185078'); focus(true)");
   await poll(() => evaluate('menuNative(parentMenu) && menuFrame()[0]?.tint.join() === "24,80,120,255"'),
     'Refocus must pick up an updated theme color', chromium);

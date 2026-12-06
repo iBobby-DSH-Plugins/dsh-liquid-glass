@@ -17,6 +17,9 @@
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const shellSelector = '[class$="_frame"]:has(> [class$="_sidebarCol"], > [class$="_centerCol"])';
   const menuSurfaceSelector = '[data-menu-material][role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
+  const menuItemSelector = 'button[role="menuitem"]:not(:disabled, [aria-disabled="true"])';
+  const menuSelectedFill = '[class~="selectedFill"], [class$="_selectedFill"], [class*="_selectedFill "], [class^="_selectedFill_"], [class*=" _selectedFill_"]';
+  const menuDanger = '[class~="danger"], [class$="_danger"], [class*="_danger "], [class^="_danger_"], [class*=" _danger_"]';
   const centerSelector = '[class$="_centerCol"]';
   const conversationHeaderSelector = `${centerSelector} header[data-window-drag]:has([data-conversation-header-corner])`;
   const paneSelectors = {
@@ -83,6 +86,9 @@
     [data-dsh-native-menu-backing],
     [data-dsh-native-glass][data-menu-material] > :first-child[aria-hidden="true"] { visibility: hidden !important; }
     body [data-dsh-native-glass][data-menu-material] { background: transparent !important; }
+    body [data-dsh-native-glass][data-menu-material] button[role="menuitem"][data-dsh-native-glass] {
+      background: transparent !important;
+    }
     [data-dsh-native-menu-cutout] { clip-path: var(--dsh-native-menu-cutout); }
   `;
   document.head.append(style);
@@ -217,7 +223,7 @@
 
   function updatePointer() {
     if (!shouldUseNative() || !hoverMedia.matches || pointerUpdateQueued) return;
-    if (!marked.some(([, attribute]) => attribute === nativeHoverAttribute)) {
+    if (!nativeMenus && !marked.some(([, attribute]) => attribute === nativeHoverAttribute)) {
       queueUpdate();
       return;
     }
@@ -343,7 +349,10 @@
 
   let tintContext;
   function tintComponents(css, tint) {
-    const color = css.getPropertyValue(tint).trim();
+    return colorComponents(css.getPropertyValue(tint).trim());
+  }
+
+  function colorComponents(color) {
     if (!CSS.supports('color', color)) return;
     if (!tintContext) {
       const canvas = document.createElement('canvas');
@@ -356,6 +365,64 @@
     tintContext.fillRect(0, 0, 1, 1);
     const rgba = Array.from(tintContext.getImageData(0, 0, 1, 1).data);
     if (rgba[3]) return rgba;
+  }
+
+  const menuTints = new WeakMap();
+
+  function mixRgb(base, tint, amount) {
+    return base.slice(0, 3).map((channel, i) => channel + (tint[i] - channel) * amount);
+  }
+
+  function luminance(rgb) {
+    const linear = rgb.slice(0, 3).map(channel => {
+      const s = channel / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  }
+
+  function contrast(a, b) {
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  function menuRowTint(menu, surface, danger) {
+    const css = getComputedStyle(menu);
+    const base = css.getPropertyValue('--dsw-alias-bg-base').trim();
+    const highlight = css.getPropertyValue(danger ? '--dsw-alias-interactive-bg-hover-danger' : '--dsw-alias-interactive-bg-hover').trim();
+    const foreground = css.getPropertyValue(danger ? '--dsw-alias-state-error-primary' : '--dsw-alias-label-primary').trim();
+    const key = [surface.tint.join(), base, highlight, foreground, surface.dark].join('|');
+    let cached = menuTints.get(menu);
+    if (!cached) menuTints.set(menu, cached = []);
+    const slot = Number(danger);
+    if (cached[slot]?.key === key) return cached[slot].tint;
+
+    // Estimate the menu face from the theme. This never reads screen pixels or wallpaper.
+    const windowFill = colorComponents(base) ?? (surface.dark ? [28, 28, 30] : [250, 250, 252]);
+    const background = mixRgb(windowFill, surface.tint, surface.tint[3] / 255);
+    const light = luminance(background) < 0.18;
+    const accent = colorComponents(highlight) ?? background;
+    const themed = mixRgb(background, accent, danger ? 0.55 : 0.35);
+    const edge = light ? [255, 255, 255] : [0, 0, 0];
+    const brightness = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const current = brightness(themed);
+    const range = brightness(edge) - current;
+    // At 50% tint, aim for a 24-step separation in sRGB brightness.
+    const target = brightness(background) + (light ? 48 : -48);
+    const strength = range ? Math.max(0, Math.min(1, (target - current) / range)) : 0;
+    const tint = mixRgb(themed, edge, strength).map(Math.round);
+    const text = colorComponents(foreground) ?? (surface.dark ? [255, 255, 255] : [24, 24, 24]);
+    const textLight = luminance(text);
+    const minimum = Math.min(4.5, contrast(textLight, luminance(background)));
+    let low = 0, high = 128;
+    while (low < high) {
+      const alpha = Math.ceil((low + high) / 2);
+      const painted = luminance(mixRgb(background, tint, alpha / 255));
+      if (contrast(textLight, painted) >= minimum) low = alpha;
+      else high = alpha - 1;
+    }
+    const result = low ? [...tint, low] : undefined;
+    cached[slot] = {key, tint: result};
+    return result;
   }
 
   function visibleFrame(element, id, pane, material, tint, clipTop = 0, clipBottom = innerHeight) {
@@ -492,6 +559,27 @@
       if (items.length === 20) break;
     }
     return {shell, items};
+  }
+
+  function describeMenuRows({element: menu, frame: surface}) {
+    const active = hoverMedia.matches ? ':focus-visible, :hover' : ':focus-visible';
+    const rows = menu.querySelectorAll(`${menuItemSelector}:is(${active}, ${menuSelectedFill})`);
+    const regions = [];
+    for (const element of rows) {
+      if (element.closest('[data-menu-material]') !== menu) continue;
+      if (!ids.has(element)) ids.set(element, `region-${++count}`);
+      const frame = visibleFrame(element, ids.get(element), 'menu', 'clear');
+      if (!frame) continue;
+      const x = Math.max(frame.clip.x, surface.x);
+      const y = Math.max(frame.clip.y, surface.y);
+      const right = Math.min(frame.clip.x + frame.clip.w, surface.x + surface.w);
+      const bottom = Math.min(frame.clip.y + frame.clip.h, surface.y + surface.h);
+      if (right <= x || bottom <= y) continue;
+      const tint = menuRowTint(menu, surface, element.matches(menuDanger));
+      // Mount after the owning menu at the same native level, within its viewport.
+      regions.push({element, frame: {...frame, ...(tint ? {tint} : {}), level: surface.level, clip: {x, y, w: right - x, h: bottom - y}}});
+    }
+    return regions;
   }
 
   function wallpaperUrl(value) {
@@ -769,10 +857,18 @@
       chatViewport = viewport;
     }
     const frames = menus.map(({frame}) => frame);
+    for (const menu of menus) {
+      if (frames.length === 20) break;
+      for (const {element, frame} of describeMenuRows(menu)) {
+        if (frames.length === 20) break;
+        entries.set(frame.id, {element, pane: 'menu', menu});
+        frames.push(frame);
+      }
+    }
     syncPluginTabs(allowNative, menus);
     for (const [id, {element, pane, material, tint}] of entries) {
       if (frames.length === 20) break;
-      if (element.matches('[data-menu-material]')) continue;
+      if (pane === 'menu') continue;
       if (!paneIds.has(pane === 'plugins' ? 'center' : pane)) continue;
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
@@ -896,9 +992,11 @@
         && !shown.some(id => entries.get(id)?.anchor);
       const active = new Set();
       if (shouldUseNative()) {
+        const shownIds = new Set(shown);
         for (const id of shown) {
           const entry = entries.get(id);
           if (waitForSidebar && entry?.pane === 'sidebar') continue;
+          if (entry?.menu && (!shownIds.has(entry.menu.frame.id) || !entry.menu.element.contains(entry.element))) continue;
           if (entry?.element.isConnected && (entry.pane === 'menu' || roots.get(entry.pane)?.contains(entry.element))) {
             active.add(entry.element);
           }
@@ -1010,7 +1108,7 @@
       // DSH can remove or hide its portal before the next geometry update.
       // Restore paint in the same DOM turn so its old hole cannot flash.
       synchronizeDecoration(new Set([...decorated].filter(element =>
-        !nativeMenus.items.some(menu => menu.element === element))));
+        !nativeMenus.items.some(menu => menu.element.contains(element)))));
       previous = '';
     }
     if (relevant.some(record => record.type === 'childList' || record.attributeName === 'data-natural')) syncPluginListInset();
