@@ -11,11 +11,22 @@ const turnAction = `${turnActions} > button:not(:disabled, [data-unavailable])`;
 const feedbackAction = `${turnActions} > [data-slot="conversation.chat.assistant-actions"] > button[aria-pressed]:not(:disabled)`;
 const ratedTurn = `${feedbackAction}[data-active][aria-pressed="true"]`;
 const turnUsage = `${turnActions} > [class$="_endInfo"] button[aria-haspopup="dialog"]`;
-const headerControl = `header[data-window-drag]:has([data-conversation-header-corner]) :is(
-  button[data-forge-header],
-  button[class*="_headerMenuButton"],
-  button[data-sidebar-right-expand]
-):not(:disabled, [aria-disabled="true"])`;
+// The Desktop bundle contains both [hash]_[local] and _[local]_[hash]_[line].
+function hostClass(name: string) {
+  return `:is([class~="${name}"], [class$="_${name}"], [class*="_${name} "], [class^="_${name}_"], [class*=" _${name}_"])`;
+}
+
+// Shared Button also produces icon controls when compact ghost buttons render
+// a bare SVG or the primitive's icon wrapper. Match that shape across DSH.
+const namedIcon = `:is([aria-label], [aria-labelledby]):has(> svg:only-child, > span${hostClass('icon')}:only-child > svg:only-child)`;
+const compactGhostIcon = `${hostClass('button')}${hostClass('ghost')}${hostClass('sm')}${namedIcon}`;
+const dockTabIcon = `[data-dockkit-strip] button${namedIcon}`;
+const iconButton = `button:is(${hostClass('iconButton')}, ${compactGhostIcon}, ${dockTabIcon}):not(:disabled, [aria-disabled="true"])`;
+const sidebarColumn = '[class$="_frame"] > [class$="_sidebarCol"]';
+const sidebarIconButton = `${sidebarColumn} ${iconButton}`;
+const otherIconButton = `${iconButton}:not(${sidebarColumn} *)`;
+const forgeHeader = 'header[data-window-drag]:has([data-conversation-header-corner]) button[data-forge-header]:not(:disabled, [aria-disabled="true"])';
+const headerAction = '[data-slot="conversation.session.header.actions"] :is(button, [role="button"]):not(:disabled, [aria-disabled="true"])';
 const previewBadge = `${chat} [class$="_titleGroup"] > [class$="_previewBadge"]`;
 const heroRow = `${chat} [class$="_heroWorkspaceRow"]`;
 const heroMenu = 'button[aria-haspopup="menu"]:not(:disabled)';
@@ -39,10 +50,10 @@ const sharedTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true, anchor: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
-  glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}`, pane: 'sidebar', compact: true, hover: true}),
+  glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}, ${sidebarIconButton}`, pane: 'sidebar', compact: true, hover: true}),
   glassTarget({selector: thinkingHeader, pane: 'chat'}),
   glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
-  glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${headerControl}`, pane: 'chat', compact: true, hover: true}),
+  glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${forgeHeader}, ${headerAction}, ${otherIconButton}`, pane: 'chat', compact: true, hover: true}),
   glassTarget({selector: addPlugin, pane: 'chat', scope: 'plugins', material: 'regular',
     tint: '--dsw-alias-button-primary-fill', nativeOnly: true}),
   glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, pane: 'chat', scope: 'plugins',

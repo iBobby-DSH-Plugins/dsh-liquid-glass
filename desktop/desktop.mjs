@@ -106,7 +106,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   if (!addon) return [];
   if (!Array.isArray(requested) || requested.length > 20 ||
       !Array.isArray(requestedPanes) || requestedPanes.length > 3) throw new Error('Invalid glass frames');
-  if (!requestedPanes.length) {
+  if (!requestedPanes.length && !requested.length) {
     clear(window);
     return [];
   }
@@ -142,7 +142,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     const clip = geometry(item.clip);
     const {tint, level = 0} = item;
     if (typeof item.id !== 'string' || !/^region-[1-9][0-9]{0,8}$/.test(item.id) || ids.has(item.id)
-        || !['clear', 'regular'].includes(item.style) || (level !== 0 && level !== 1)
+        || !['clear', 'regular'].includes(item.style) || (!Number.isInteger(level) || level < 0 || level > 2)
         || (tint !== undefined && (!Array.isArray(tint) || tint.length !== 4 ||
           tint.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255)))
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');

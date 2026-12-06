@@ -320,7 +320,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         NSArray<NSDictionary *> *panes = update[@"panes"];
         NSArray<NSDictionary *> *regions = update[@"regions"];
         PilotUnderlay *layer = objc_getAssociatedObject(root, &association);
-        if (!panes.count) {
+        if (!panes.count && !regions.count) {
             [layer removeFromSuperview];
             objc_setAssociatedObject(root, &association, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             return JsBoolean(env, YES);
@@ -415,7 +415,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 glass = [[NSGlassEffectView alloc] initWithFrame:glassFrame];
                 glass.style = style;
                 [clip addSubview:glass];
-                // Keep switch tracks above a row whose glass is created on hover.
+                // Keep menu surfaces above switch tracks and hovered rows.
                 PilotClipView *above = nil;
                 for (NSView *sibling in layer.subviews) {
                     if ([sibling isKindOfClass:PilotClipView.class] && ((PilotClipView *)sibling).glassLevel > clip.glassLevel) {

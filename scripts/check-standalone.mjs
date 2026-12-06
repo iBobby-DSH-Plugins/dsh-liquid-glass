@@ -134,7 +134,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       const css = getComputedStyle(element);
       return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
     };
-    let nativePanes = [];
+    let nativePanes = [], nativeFrames = [];
     const sidebarUploads = [];
     const chatWidths = [];
     let paintTurn = 0;
@@ -154,6 +154,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       },
       show: async (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
+        nativeFrames = frames;
         for (const pane of panes) {
           if (pane.id === 'sidebar' && pane.png) sidebarUploads.push(Boolean(pane.handoffPng?.length));
         }
@@ -163,6 +164,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       },
       updateGeometry: (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
+        nativeFrames = frames;
         const chatPane = panes.find(pane => pane.id === 'chat');
         if (chatPane) chatWidths.push(chatPane.w);
         calls.push(panes.length ? 'geometry' : 'clear');
@@ -242,6 +244,74 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await checkInteractiveSurfaces(cdp, evaluate, chromium);
   await checkPluginTabs(cdp, evaluate, chromium);
   await checkStickyPluginList(cdp, evaluate, chromium);
+  await checkStandardMenus(evaluate, chromium);
+}
+
+async function checkStandardMenus(evaluate, chromium) {
+  await evaluate(`
+    document.body.innerHTML = '<style>body{margin:0}' +
+      '.menu_frame {height:100vh;display:flex;background:purple}' +
+      '.menu_sidebarCol {width:150px;background:navy} .menu_centerCol {flex:1}' +
+      '[data-menu-material]{position:fixed;z-index:10;width:180px;height:80px;border-radius:12px;' +
+      '--dsw-menu-surface-fill: rgb(120 70 180 / 60%)}' +
+      '[data-menu-material] > div {position:absolute;inset:0;background:var(--dsw-menu-surface-fill)}' +
+      '[data-menu-material] > button {position:relative} [data-menu-backing]{position:fixed;pointer-events:none}' +
+      '</style><div class="menu_frame"><aside class="menu_sidebarCol">Sidebar</aside>' +
+      '<main class="menu_centerCol">Outside the plugin page</main></div>';
+    const shell = document.querySelector('.menu_frame');
+    const menuRule = rules.filter(rule => rule.portal === 'menu');
+    style.dataset.dshNativeTargets = JSON.stringify(menuRule);
+    function openMenu(id, left, top, placement) {
+      const element = document.createElement('div');
+      element.role = 'menu';
+      element.dataset.menuMaterial = 'translucent';
+      if (placement === 'child') element.dataset.submenuLayout = 'side';
+      else if (placement !== 'custom') element.dataset.anchorSide = 'bottom';
+      element.style.cssText = 'left:' + left + 'px;top:' + top + 'px;--dsh-menu-anchor:--' + id;
+      element.innerHTML = '<div aria-hidden="true"></div><button role="menuitem">Option</button>';
+      const backing = document.createElement('div');
+      backing.dataset.menuBacking = '';
+      backing.style.setProperty('--dsh-menu-anchor', '--' + id);
+      document.body.append(element, backing);
+      return {element, backing};
+    }
+    const parentMenu = openMenu('parent', 100, 100, 'standard');
+    const menuNative = ({element, backing}) => element.hasAttribute('data-dsh-native-glass') &&
+      backing.hasAttribute('data-dsh-native-menu-backing');
+    const stockMenu = ({element, backing}) => !element.hasAttribute('data-dsh-native-glass') &&
+      !backing.hasAttribute('data-dsh-native-menu-backing') && getComputedStyle(element.firstChild).visibility === 'visible';
+    const menuFrame = () => nativeFrames.filter(frame => frame.level === 2);
+    focus(true);
+  `);
+  await poll(() => evaluate('menuNative(parentMenu) && menuFrame().length === 1'), 'Missing native glass outside the plugin page', chromium);
+  assert.deepEqual(await evaluate('menuFrame().map(({x,y,w,h,style,tint}) => [x,y,w,h,style,tint])'),
+    [[100, 100, 180, 80, 'regular', [120, 70, 180, 153]]], 'The native frame must straddle the sidebar and follow the DSH palette');
+  assert.ok(await evaluate(`shell.hasAttribute('data-dsh-native-menu-cutout') &&
+    !document.elementsFromPoint(230, 140).includes(shell) && document.elementsFromPoint(30, 140).includes(shell) &&
+    document.elementFromPoint(120, 110).getAttribute('role') === 'menuitem'`),
+    'The cutout must reveal the underlay while preserving hit testing for menu items');
+
+  await evaluate(`const childMenu = openMenu('child', 295, 135, 'child');
+    const customMenu = openMenu('custom', 100, 235, 'custom');`);
+  await poll(() => evaluate('menuNative(parentMenu) && menuNative(childMenu) && menuFrame().length === 2'),
+    'A side-by-side submenu must have its own glass', chromium);
+  assert.ok(await evaluate(`stockMenu(customMenu) && !document.elementsFromPoint(375, 160).includes(shell)`),
+    'The shared cutout must include the submenu while custom surfaces keep their styling');
+  await evaluate("childMenu.element.style.left = '240px'");
+  await poll(() => evaluate(`stockMenu(parentMenu) && stockMenu(childMenu) && !shell.hasAttribute('data-dsh-native-menu-cutout')`),
+    'An overlapping menu stack must preserve the original DSH paint', chromium);
+  await evaluate('childMenu.element.remove(); childMenu.backing.remove()');
+  await poll(() => evaluate('menuNative(parentMenu)'), 'The parent must recover the native material after its submenu closes', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate(`stockMenu(parentMenu) && !shell.hasAttribute('data-dsh-native-menu-cutout') && menuFrame().length === 0`),
+    'A loss of focus must restore the stock material and drawing area', chromium);
+  await evaluate("parentMenu.element.style.setProperty('--dsw-menu-surface-fill', '#185078'); focus(true)");
+  await poll(() => evaluate('menuNative(parentMenu) && menuFrame()[0]?.tint.join() === "24,80,120,255"'),
+    'Refocus must pick up an updated theme color', chromium);
+  await evaluate('parentMenu.element.remove(); parentMenu.backing.remove()');
+  await poll(() => evaluate(`menuFrame().length === 0 && !shell.hasAttribute('data-dsh-native-menu-cutout')`),
+    'Closing the last menu must remove its cutout and native frame', chromium);
+  console.log('Verified shared Menu geometry, palette, child menus, cleanup and stock fallback.');
 }
 
 async function checkStickyPluginList(cdp, evaluate, chromium) {
@@ -368,7 +438,34 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
       </div>
       <div class="test_settingsArea"><div class="test_triggerRow"><button id="update" class="test_indicator" aria-disabled="false">Update</button></div></div>
       <div data-slot="sidebar.footer.action"><button id="footer" aria-current="page">Footer</button></div>
+      <button id="sidebar-icon" class="test_iconButton test_toggle">Sidebar icon</button>
     </aside><div class="test_centerCol" style="width:340px"><section>
+      <header data-window-drag>
+        <div data-slot="conversation.session.header.actions" style="display:contents">
+          <button id="mode-action">Mode</button>
+          <button id="goal-action">Goal</button>
+          <button id="language-action">Language</button>
+          <button id="disabled-action" disabled>Disabled</button>
+          <span id="preset-label">Preset</span>
+        </div>
+        <div data-conversation-header-corner>
+          <button id="expand-right" data-sidebar-right-expand class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 test_buttonOverride"
+            aria-label="Open right sidebar"><svg width="15" height="15"></svg></button>
+        </div>
+        <div class="test_tabs">
+          <button id="views-more" class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 test_viewsMore" aria-label="More conversation views">
+            <svg width="13" height="13"></svg>
+          </button>
+          <button id="header-more" class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 test_headerMenuButton" aria-label="More">
+            <span class="_icon_1ulci_78"><svg width="15" height="15"></svg></span>
+          </button>
+          <button id="plain-ghost" class="test_button test_ghost test_sm" aria-label="Plain action">
+            <svg width="13" height="13"></svg><span>Plain action</span>
+          </button>
+          <button id="modifier-only" class="test_iconButtonDanger">Modifier only</button>
+          <button id="disabled-icon" class="test_iconButton" aria-disabled="true">Disabled icon</button>
+        </div>
+      </header>
       <main data-conversation-region="chat" data-content-phase="active">
         <div id="chat-history">
           <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
@@ -385,7 +482,10 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           </div>
         </div>
       </main>
-    </section></div></div>`;
+    </section></div><div data-sidebar-right-panel="push" data-dockkit-strip="pane1">
+      <button id="dock-icon" class="_iconButton_123xe_534" aria-label="Split pane"><svg width="16" height="16"></svg></button>
+      <button id="dock-add" class="_addTab_123xe_458" aria-label="New tab"><svg width="14" height="14"></svg></button>
+    </div></div>`;
   await evaluate(`
     document.body.innerHTML = ${JSON.stringify(html)};
     style.dataset.dshNativeTargets = JSON.stringify(rules);
@@ -431,6 +531,44 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   assert.deepEqual([...new Set(handoffs.map(({id}) => id))], ['idle', 'workspace', 'action', 'usage']);
   assert.deepEqual(handoffs.filter(({webAtEntry, native, oldRow}) => webAtEntry || !native || oldRow), [],
     'Native hover must take ownership during the input turn without Web glass or a departed row');
+  await evaluate(`
+    fixture('mode-action').parentElement.insertAdjacentHTML('beforeend',
+      '<span><span id="late-action" role="button" tabindex="0" style="display:inline-block">Late action</span></span>');
+  `);
+  for (const id of ['mode-action', 'goal-action', 'language-action', 'late-action']) {
+    await hover(id);
+    await poll(() => evaluate(`native('${id}') && transparent(fixture('${id}'))`),
+      `Missing native hover for the title slot action ${id}`, chromium);
+  }
+  for (const id of ['disabled-action', 'preset-label']) {
+    await hover(id);
+    await poll(() => evaluate(`!native('${id}') && !web('${id}') && !native('late-action')`),
+      `Unexpected glass on the title slot item ${id}`, chromium);
+  }
+  const iconButtons = ['sidebar-icon', 'expand-right', 'views-more', 'header-more'];
+  for (const id of iconButtons) {
+    await hover(id);
+    await poll(() => evaluate(`native('${id}') && transparent(fixture('${id}'))`),
+      `Missing native hover for the shared icon button ${id}`, chromium);
+  }
+  for (const id of ['plain-ghost', 'modifier-only', 'disabled-icon']) {
+    await hover(id);
+    await poll(() => evaluate(`!native('${id}') && !web('${id}') && !native('header-more')`),
+      `Unexpected shared glass on ${id}`, chromium);
+  }
+  for (const id of ['dock-icon', 'dock-add']) {
+    await hover(id);
+    await poll(() => evaluate(`web('${id}') && !native('${id}')`),
+      `Missing Web glass for dock toolbar button ${id}`, chromium);
+  }
+  await evaluate('focus(false)');
+  await hover('views-more');
+  await poll(() => evaluate("web('views-more') && !native('views-more')"),
+    'Blur must restore Web hover for the shared icon button', chromium);
+  await hover('mode-action');
+  await poll(() => evaluate("web('mode-action') && !native('mode-action')"),
+    'Blur must restore Web hover for title slot buttons', chromium);
+  await evaluate('focus(true)');
   await cdp.call('DOM.enable');
   await cdp.call('CSS.enable');
   const {root} = await cdp.call('DOM.getDocument');
