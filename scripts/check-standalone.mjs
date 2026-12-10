@@ -517,6 +517,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
           <button id="compression" aria-expanded="true"><span data-compaction-disclosure>Compaction</span></button>
           <div class="test_titleGroup"><span id="preview" class="test_previewBadge">Preview</span></div>
+          <div id="quote-surface" data-text-interaction-surface aria-hidden="true"></div>
           <div data-turn-tail><div data-clock="end">
             <button id="action">Turn action</button>
             <div class="test_endInfo"><button id="usage" aria-haspopup="dialog" aria-expanded="true">Usage</button></div>
@@ -563,6 +564,33 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
     'Idle controls must have neither native nor Web glass');
   assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must have a clear background and no glass');
+  await evaluate(`
+    const quoteSurface = fixture('quote-surface');
+    const openQuote = () => {
+      quoteSurface.setAttribute('aria-hidden', 'false');
+      quoteSurface.innerHTML = '<div data-slot="conversation.chat.text-interaction" style="display:contents">' +
+        '<button id="quote" class="test_action" style="background:rgb(61, 54, 72);border-radius:999px">Quote text</button></div>';
+    };
+    openQuote();
+  `);
+  await poll(() => evaluate("native('quote') && nativeFrames.some(frame => frame.style === 'regular' && frame.radius === 999)"),
+    'The selection action must use native Regular glass with its original capsule shape', chromium);
+  assert.ok(await evaluate("transparent(fixture('quote'))"), 'Native quote glass must take over the button fill');
+  await evaluate('focus(false)');
+  await poll(() => evaluate("!native('quote') && getComputedStyle(fixture('quote')).backgroundColor === 'rgb(61, 54, 72)' && !web('quote')"),
+    'The selection action must use its original appearance on blur', chromium);
+  await evaluate('focus(true)');
+  await poll(() => evaluate("native('quote')"), 'The open selection action must regain native glass', chromium);
+  await evaluate(`
+    const closedQuote = fixture('quote');
+    quoteSurface.setAttribute('aria-hidden', 'true');
+    closedQuote.remove();
+  `);
+  await poll(() => evaluate("!closedQuote.hasAttribute('data-dsh-native-glass') && !nativeFrames.some(frame => frame.style === 'regular' && frame.radius === 999)"),
+    'Closing the selection action must remove its native frame', chromium);
+  await evaluate('openQuote()');
+  await poll(() => evaluate("native('quote')"), 'A new selection must get a new glass surface', chromium);
+  await evaluate("quoteSurface.setAttribute('aria-hidden', 'true'); fixture('quote').remove()");
   for (const id of ['idle', 'workspace', 'action']) {
     await hover(id);
     await poll(() => evaluate(`native(${JSON.stringify(id)})`), `Missing native hover glass for ${id}`, chromium);

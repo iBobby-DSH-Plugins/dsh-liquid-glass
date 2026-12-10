@@ -83,18 +83,24 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.deepEqual(targets.at(-1), {
       selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,
     });
-    assert.ok(targets.slice(0, -1).every(({material, scope}) => material === (scope === 'plugins' ? 'regular' : 'clear')));
+    const quote = targets.find(({selector}) => selector.includes('[data-text-interaction-surface]'));
+    assert.ok(quote);
+    assert.equal(quote.pane, 'chat');
+    assert.equal(quote.hover, undefined);
+    const nativeOnly = target => target.scope === 'plugins' || target === quote;
+    assert.ok(targets.slice(0, -1).every(target => target.material === (nativeOnly(target) ? 'regular' : 'clear')));
     const menu = targets.find(({portal}) => portal === 'menu');
     assert.equal(menu?.tint, '--dsw-menu-surface-fill');
     assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));
     assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
-    for (const {selector, hover, scope} of targets) {
+    for (const target of targets) {
+      const {selector, hover} = target;
       assert.doesNotMatch(selector, /:hover/);
       const webSelector = hover ? `:is(${selector}):hover` : selector;
-      assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), scope !== 'plugins');
+      assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), !nativeOnly(target));
     }
     const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
-    assert.deepEqual(webTargets, targets.filter(target => target.scope !== 'plugins')
+    assert.deepEqual(webTargets, targets.filter(target => !nativeOnly(target))
       .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
     const bubbleSelector = webTargets.at(-1).selector;
     assert.equal(materialSelect().props.value, bubbleMaterial);

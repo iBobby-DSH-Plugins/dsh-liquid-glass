@@ -16,6 +16,9 @@ function hostClass(name: string) {
   return `:is([class~="${name}"], [class$="_${name}"], [class*="_${name} "], [class^="_${name}_"], [class*=" _${name}_"])`;
 }
 
+const chatTextInteraction = `${chat} [data-text-interaction-surface][aria-hidden="false"] > [data-slot="conversation.chat.text-interaction"]`;
+const quoteAction = `${chatTextInteraction} > button${hostClass('action')}:not(:disabled, [aria-disabled="true"])`;
+
 // Shared Button also produces icon controls when compact ghost buttons render
 // a bare SVG or the primitive's icon wrapper. Match that shape across DSH.
 const namedIcon = `:is([aria-label], [aria-labelledby]):has(> svg:only-child, > span${hostClass('icon')}:only-child > svg:only-child)`;
@@ -51,6 +54,7 @@ const sharedTargets = [
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}, ${sidebarIconButton}`, pane: 'sidebar', compact: true, hover: true}),
+  glassTarget({selector: quoteAction, pane: 'chat', material: 'regular', nativeOnly: true}),
   glassTarget({selector: thinkingHeader, pane: 'chat'}),
   glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
   glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${forgeHeader}, ${headerAction}, ${otherIconButton}`, pane: 'chat', compact: true, hover: true}),
