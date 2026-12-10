@@ -16,8 +16,9 @@ function hostClass(name: string) {
   return `:is([class~="${name}"], [class$="_${name}"], [class*="_${name} "], [class^="_${name}_"], [class*=" _${name}_"])`;
 }
 
-const chatTextInteraction = `${chat} [data-text-interaction-surface][aria-hidden="false"] > [data-slot="conversation.chat.text-interaction"]`;
-const quoteAction = `${chatTextInteraction} > button${hostClass('action')}:not(:disabled, [aria-disabled="true"])`;
+const chatTextInteraction = '[data-text-interaction-surface][aria-hidden="false"]';
+const quoteSlot = '[data-slot="conversation.chat.text-interaction"]';
+const quoteAction = `${chat} ${chatTextInteraction} > ${quoteSlot} > button${hostClass('action')}:not(:disabled, [aria-disabled="true"])`;
 
 // Shared Button also produces icon controls when compact ghost buttons render
 // a bare SVG or the primitive's icon wrapper. Match that shape across DSH.
@@ -54,7 +55,7 @@ const sharedTargets = [
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}, ${sidebarIconButton}`, pane: 'sidebar', compact: true, hover: true}),
-  glassTarget({selector: quoteAction, pane: 'chat', material: 'regular', nativeOnly: true}),
+  glassTarget({selector: quoteAction, pane: 'chat', material: 'regular', transient: true, nativeOnly: true}),
   glassTarget({selector: thinkingHeader, pane: 'chat'}),
   glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
   glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${forgeHeader}, ${headerAction}, ${otherIconButton}`, pane: 'chat', compact: true, hover: true}),
@@ -84,7 +85,35 @@ export function glassSurfaces(bubbleMaterial: Material) {
   };
 }
 
+const nativeQuoteAction = `${quoteAction}[data-dsh-native-glass]`;
+const nativeQuoteSurface = `${chatTextInteraction}:has(> ${quoteSlot} > button[data-dsh-native-glass])`;
+
 const surfaceStyles = `
+@supports (backdrop-filter: blur(1px)) {
+  ${chat} :has(> ${nativeQuoteSurface}) {
+    isolation: isolate;
+  }
+  ${chat} ${nativeQuoteSurface} {
+    z-index: auto;
+  }
+  ${chat} ${nativeQuoteSurface}::before {
+    /* Give Chromium an opaque backdrop behind the glyphs it is blurring.
+       Inset the fill so AppKit can still draw the capsule rim. */
+    content: '';
+    position: absolute;
+    inset: 2px;
+    z-index: -1;
+    border-radius: 999px;
+    background: var(--dsw-alias-button-floating-fill, Canvas);
+    pointer-events: none;
+  }
+  ${nativeQuoteAction} {
+    /* Preserve the host's order below the sticky composer. */
+    position: relative;
+    z-index: 6;
+    backdrop-filter: blur(7px) !important;
+  }
+}
 ${addPlugin} {
   border-radius: var(--dsw-radius-md);
 }

@@ -517,7 +517,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
           <button id="compression" aria-expanded="true"><span data-compaction-disclosure>Compaction</span></button>
           <div class="test_titleGroup"><span id="preview" class="test_previewBadge">Preview</span></div>
-          <div id="quote-surface" data-text-interaction-surface aria-hidden="true"></div>
+          <div id="quote-surface" data-text-interaction-surface aria-hidden="true" style="position:relative;--dsw-alias-button-floating-fill:#2c2c2e"></div>
           <div data-turn-tail><div data-clock="end">
             <button id="action">Turn action</button>
             <div class="test_endInfo"><button id="usage" aria-haspopup="dialog" aria-expanded="true">Usage</button></div>
@@ -571,13 +571,24 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
       quoteSurface.innerHTML = '<div data-slot="conversation.chat.text-interaction" style="display:contents">' +
         '<button id="quote" class="test_action" style="background:rgb(61, 54, 72);border-radius:999px">Quote text</button></div>';
     };
+    let quoteFirstPaint;
     openQuote();
+    // Queue after the mutation observer schedules the first geometry update.
+    queueMicrotask(() => requestAnimationFrame(() => { quoteFirstPaint = native('quote'); }));
   `);
+  await poll(() => evaluate("typeof quoteFirstPaint === 'boolean'"), 'First quote paint was not recorded', chromium);
+  assert.ok(await evaluate('quoteFirstPaint'), 'An open quote must use native glass on the first geometry update');
   await poll(() => evaluate("native('quote') && nativeFrames.some(frame => frame.style === 'regular' && frame.radius === 999)"),
     'The selection action must use native Regular glass with its original capsule shape', chromium);
   assert.ok(await evaluate("transparent(fixture('quote'))"), 'Native quote glass must take over the button fill');
+  assert.deepEqual(await evaluate(`[
+    getComputedStyle(fixture('quote')).backdropFilter,
+    getComputedStyle(quoteSurface, '::before').backgroundColor,
+    getComputedStyle(fixture('thinking')).backdropFilter,
+  ]`), ['blur(7px)', 'rgb(44, 44, 46)', 'none'],
+    'Only the native quote capsule must blur and receive the confined backdrop');
   await evaluate('focus(false)');
-  await poll(() => evaluate("!native('quote') && getComputedStyle(fixture('quote')).backgroundColor === 'rgb(61, 54, 72)' && !web('quote')"),
+  await poll(() => evaluate("!native('quote') && getComputedStyle(fixture('quote')).backgroundColor === 'rgb(61, 54, 72)' && !web('quote') && getComputedStyle(fixture('quote')).backdropFilter === 'none' && getComputedStyle(quoteSurface, '::before').content === 'none'"),
     'The selection action must use its original appearance on blur', chromium);
   await evaluate('focus(true)');
   await poll(() => evaluate("native('quote')"), 'The open selection action must regain native glass', chromium);

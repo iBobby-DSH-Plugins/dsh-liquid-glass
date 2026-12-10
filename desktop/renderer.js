@@ -814,7 +814,7 @@
     const menuRule = allowNative && targets.find(({portal}) => portal === 'menu');
     const {shell, items: menus} = menuRule ? describeMenus(menuRule) : {items: []};
     for (const menu of menus) entries.set(menu.frame.id, {element: menu.element, pane: 'menu'});
-    for (const {selector, pane, scope, material, tint, hover, portal, anchor} of allowNative ? targets : []) {
+    for (const {selector, pane, scope, material, tint, hover, portal, anchor, transient} of allowNative ? targets : []) {
       if (portal) continue;
       const root = roots.get(scope ?? pane);
       const headerHover = hover && !scope && pane === 'chat' ? header : undefined;
@@ -826,6 +826,11 @@
       } else if (hover) {
         candidates = hovered.filter(element => (root?.contains(element) || headerHover?.contains(element))
           && element.matches(selector));
+      } else if (transient) {
+        // A single newly mounted floating control must reach AppKit in the
+        // first geometry update. visibleFrame still clips it to its pane.
+        const element = root.querySelector(selector);
+        candidates = element ? [element] : [];
       } else if (pane === 'chat') {
         activeChatRules.add(selector);
         candidates = chatWindow(root, selector);
@@ -1082,6 +1087,7 @@
         if (rule.scope !== undefined && (rule.scope !== 'plugins' || rule.pane !== 'chat')) return [];
         if (rule.anchor !== undefined && (rule.anchor !== true || rule.pane !== 'sidebar' || rule.scope || rule.hover)) return [];
         if (rule.portal !== undefined && (rule.portal !== 'menu' || rule.scope !== 'plugins' || rule.hover)) return [];
+        if (rule.transient !== undefined && (rule.transient !== true || rule.pane !== 'chat' || rule.scope || rule.hover || rule.portal)) return [];
         if (rule.tint !== undefined && (typeof rule.tint !== 'string' || !/^--[a-z0-9-]+$/i.test(rule.tint))) return [];
         document.documentElement.matches(rule.selector);
       }

@@ -49,7 +49,7 @@ ${nativeGlass} {
 }
 `;
 
-export function glassTarget({selector, pane, scope, material = 'clear', tint, portal, compact, anchor, hover = false, nativeOnly = false}: {
+export function glassTarget({selector, pane, scope, material = 'clear', tint, portal, compact, anchor, transient, hover = false, nativeOnly = false}: {
   selector: string;
   pane: 'sidebar' | 'chat';
   scope?: 'plugins';
@@ -58,6 +58,7 @@ export function glassTarget({selector, pane, scope, material = 'clear', tint, po
   portal?: 'menu';
   compact?: boolean;
   anchor?: boolean;
+  transient?: boolean;
   hover?: boolean;
   nativeOnly?: boolean;
 }) {
@@ -66,7 +67,8 @@ export function glassTarget({selector, pane, scope, material = 'clear', tint, po
   return {
     // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
-      ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}), ...(hover ? {hover} : {})},
+      ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}),
+      ...(transient ? {transient} : {}), ...(hover ? {hover} : {})},
     web: nativeOnly ? null : {selector, pane, material, hover} satisfies WebTarget,
     webCss: nativeOnly ? '' : glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, pane, material, compact, hover),
   };
