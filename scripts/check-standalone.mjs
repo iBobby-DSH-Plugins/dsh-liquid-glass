@@ -96,7 +96,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       </section></div></div>`;
   await cdp.call('Page.navigate', {url: 'data:text/html,' + encodeURIComponent(html)});
   async function evaluate(expression) {
-    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
+    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
     assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
     return result.value;
   }
@@ -109,7 +109,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     document.body.append(startupCover);
     const style = document.querySelector('style'), calls = [];
     const rules = ${JSON.stringify(targets)};
-    style.dataset.dshNativeTargets = JSON.stringify(rules);
+    style.dataset.dshNativeTargets = JSON.stringify(rules.map(rule => rule.selector.endsWith('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
     style.textContent = ${JSON.stringify(css)};
     const wallpaper = document.createElement('canvas');
     wallpaper.width = 120;
@@ -122,6 +122,13 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     sidebar.style.setProperty('--dsh-glass-sidebar-picture', 'url("' + wallpaper.toDataURL() + '")');
     sidebar.style.setProperty('background', 'var(--dsh-glass-sidebar-picture) center / cover');
     const warmChat = document.querySelector('#warm-chat');
+    const warmBubble = document.createElement('div');
+    warmBubble.dataset.messageBubble = '';
+    warmBubble.style.cssText = 'width:100px;height:32px';
+    warmChat.append(warmBubble);
+    warmChat.style.setProperty('--dsh-glass-chat-handoff-fill', '#4d3e61');
+    warmChat.style.setProperty('--dsh-glass-chat-handoff-filter', 'brightness(1.55) saturate(1.04)');
+    warmChat.style.setProperty('--dsh-glass-chat-handoff-opacity', '46%');
     const chatStyle = document.createElement('style');
     chatStyle.textContent = '#warm-chat::before{content:"";background:url("' + wallpaper.toDataURL() + '") center / cover}';
     document.head.append(chatStyle);
@@ -136,6 +143,8 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     };
     let nativePanes = [], nativeFrames = [];
     const sidebarUploads = [];
+    const chatUploads = [];
+    const chatHandoffs = [];
     const chatWidths = [];
     let paintTurn = 0;
     const handoffs = [];
@@ -157,6 +166,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
         nativeFrames = frames;
         for (const pane of panes) {
           if (pane.id === 'sidebar' && pane.png) sidebarUploads.push(Boolean(pane.handoffPng?.length));
+          if (pane.id === 'chat' && pane.png) {
+            chatUploads.push(pane.png);
+            chatHandoffs.push(Boolean(pane.handoffPng?.length));
+          }
         }
         calls.push(panes.length ? 'upload' : 'clear');
         handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
@@ -182,6 +195,9 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     'A cold sidebar must keep its Web wallpaper and glass until AppKit can draw the primary button');
   await evaluate('startupCover.remove()');
   await poll(() => evaluate('marked() && glass()'), 'Failed to install sidebar wallpaper', chromium);
+  await poll(() => evaluate("warmBubble.hasAttribute('data-dsh-native-glass') && nativeFrames.some(frame => frame.chatHandoff)"),
+    'Regular chat bubbles must request a native focus handoff', chromium);
+  assert.deepEqual(await evaluate('chatHandoffs'), [true], 'The chat handoff must be prepared with the shared wallpaper');
   assert.ok(await evaluate("handoffs.every(([event, , wallpaper]) => event !== 'web' || !wallpaper)"),
     'The sidebar must never suppress Web wallpaper while its primary control is still waiting for glass');
   assert.equal(await evaluate('webGlass() || webWallpaper()'), false, 'The Web button and wallpaper must yield to AppKit');
@@ -213,8 +229,18 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   await poll(() => evaluate("calls.includes('geometry')"), 'AppKit did not remove its glass views after Web paint', chromium);
   assert.deepEqual(await evaluate('nativePanes'), ['center', 'chat', 'sidebar'],
     'The AppKit backdrop must stay attached beneath the visible Web sidebar and chat wallpapers');
-  assert.equal(await evaluate('document.querySelector("#warm-chat").hasAttribute("data-dsh-native-wallpaper")'), false,
-    'The retained AppKit backdrop must not suppress the Web chat wallpaper');
+  assert.ok(await evaluate(`!warmChat.hasAttribute('data-dsh-native-wallpaper') &&
+    getComputedStyle(warmChat).backgroundImage.includes('blob:') &&
+    getComputedStyle(warmChat).backgroundSize === 'cover' &&
+    getComputedStyle(warmChat, '::before').opacity === '0'`),
+    'On blur, Chromium must cover the chat pane with the prepared image and hide the theme wallpaper');
+  assert.ok(await evaluate(`(async () => {
+    const url = getComputedStyle(warmChat).backgroundImage.slice(5, -2);
+    const web = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    const [native] = chatUploads;
+    return chatUploads.length === 1 && native.length === web.length &&
+      native.every((byte, index) => byte === web[index]);
+  })()`), 'The two chat wallpaper paths must share identical PNG bytes after resizing and losing focus');
   assert.ok(await evaluate(`
     handoffs.find(([event]) => event === 'remove')[1] - handoffs.find(([event]) => event === 'web')[1] >= 2
   `), 'Web glass must get a paint opportunity before the native view is removed');
@@ -224,6 +250,9 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     handoffs.find(([event]) => event === 'native')[1] - handoffs.find(([event]) => event === 'install')[1] >= 2
   `), 'Native glass must get a presentation opportunity before Web glass is dropped');
   assert.equal(await evaluate('webWallpaper()'), false, 'The sidebar must yield its wallpaper after AppKit has painted');
+  assert.ok(await evaluate(`warmChat.dataset.dshNativeWallpaper === 'chat' &&
+    !getComputedStyle(warmChat).backgroundImage.includes('blob:')`),
+    'Refocus must let AppKit draw the chat wallpaper and leave the Chromium layer transparent');
   assert.equal(await evaluate("calls.some(call => call === 'clear' || call === 'upload')"), false,
     'A focus cycle must reuse the installed background images');
   await evaluate(`focus(false); focus(true); focus(false); focus(true)`);
@@ -830,6 +859,35 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   })()`);
   await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)),
     `Visible bubbles did not install the shared Web ${bubbleMaterial} lens`, chromium);
+
+  const [withoutWallpaper, webWallpaper, nativeWallpaper] = await evaluate(`(() => {
+    const body = document.body;
+    const fixture = document.querySelector('#web-glass-fixture');
+    const bubble = document.querySelector('#web-glass-bubble');
+    const dark = body.getAttribute('data-ds-dark-theme');
+    const read = () => {
+      const css = getComputedStyle(bubble);
+      return [css.backgroundColor, css.backdropFilter, css.getPropertyValue('--dsh-glass-edge-strength').trim()];
+    };
+    body.setAttribute('data-ds-dark-theme', '');
+    try {
+      const withoutWallpaper = read();
+      fixture.setAttribute('data-dsh-web-chat-wallpaper', '');
+      const webWallpaper = read();
+      fixture.setAttribute('data-dsh-native-wallpaper', 'chat');
+      return [withoutWallpaper, webWallpaper, read()];
+    } finally {
+      fixture.removeAttribute('data-dsh-native-wallpaper');
+      fixture.removeAttribute('data-dsh-web-chat-wallpaper');
+      if (dark === null) body.removeAttribute('data-ds-dark-theme');
+      else body.setAttribute('data-ds-dark-theme', dark);
+    }
+  })()`);
+  assert.notEqual(webWallpaper[0], withoutWallpaper[0]);
+  assert.match(webWallpaper[1], /brightness/);
+  assert.equal(withoutWallpaper[2], '');
+  assert.equal(webWallpaper[2], bubbleMaterial === 'regular' ? '.67' : '');
+  assert.deepEqual(nativeWallpaper, withoutWallpaper);
   const supportsCornerShape = await evaluate('CSS.supports("corner-shape", "round")');
   const cornerStyle = selector => evaluate(`(() => {
     const css = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));

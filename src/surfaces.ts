@@ -73,6 +73,30 @@ const sharedTargets = [
     material: 'regular', nativeOnly: true}),
 ];
 
+// Match the native tone on the shared desktop wallpaper after the focus handoff.
+function chatWallpaperBubbleCss(material: Material) {
+  const [highlight, brightness, saturation] = material === 'clear'
+    ? ['28%', '1.44', '.90']
+    : ['15%', '1.55', '1.04'];
+  const fill = `color-mix(in srgb, var(--dsh-glass-fill, var(--dsw-alias-bg-layer-1, Canvas)), var(--dsh-glass-light, white) ${highlight})`;
+  const filter = `brightness(${brightness}) saturate(${saturation})`;
+  const handoff = material === 'regular' ? `
+:where(body[data-ds-dark-theme]) [data-conversation-region="chat"] {
+  --dsh-glass-chat-handoff-fill: ${fill};
+  --dsh-glass-chat-handoff-filter: ${filter};
+  --dsh-glass-chat-handoff-opacity: 46%;
+}` : '';
+  return `${handoff}
+:where(body[data-ds-dark-theme]) [data-conversation-region="chat"][data-dsh-web-chat-wallpaper]:not([data-dsh-native-wallpaper]) [data-message-bubble]:not([data-dsh-native-glass]) {
+  --dsh-glass-surface-fill: var(--dsh-glass-chat-handoff-fill, ${fill});
+  --dsh-glass-backdrop-tone: var(--dsh-glass-chat-handoff-filter, ${filter});
+  --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);${material === 'regular' ? `
+  --dsh-glass-base-opacity: var(--dsh-glass-chat-handoff-opacity);
+  --dsh-glass-edge-strength: .67;
+  --dsh-glass-edge-width: .82;` : ''}
+}`;
+}
+
 export function glassSurfaces(bubbleMaterial: Material) {
   const targets = [
     ...sharedTargets,
@@ -81,7 +105,7 @@ export function glassSurfaces(bubbleMaterial: Material) {
   return {
     nativeTargets: targets.map(({native}) => native),
     webTargets: targets.flatMap(({web}) => web ? [web] : []),
-    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
+    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${targets.map(({webCss}) => webCss).join('\n')}\n${chatWallpaperBubbleCss(bubbleMaterial)}\n${surfaceStyles}\n}`,
   };
 }
 

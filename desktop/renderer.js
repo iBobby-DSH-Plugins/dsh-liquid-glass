@@ -13,7 +13,10 @@
   const pinnedPluginBody = `[data-plugin-body][${pinnedPluginListAttribute}]`;
   const pinnedPluginBar = `${pinnedPluginBody} > [data-plugin-bar][data-natural]`;
   const menuBackingAttribute = 'data-dsh-native-menu-backing';
-  const webSidebarAttribute = 'data-dsh-web-sidebar-wallpaper';
+  const webWallpaperAttributes = {
+    sidebar: 'data-dsh-web-sidebar-wallpaper',
+    chat: 'data-dsh-web-chat-wallpaper',
+  };
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const shellSelector = '[class$="_frame"]:has(> [class$="_sidebarCol"], > [class$="_centerCol"])';
   const menuSurfaceSelector = '[data-menu-material][role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
@@ -29,7 +32,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
-    menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, webSidebarAttribute,
+    menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, ...Object.values(webWallpaperAttributes),
   ]);
   let targetSource = null;
   let targets = [];
@@ -46,9 +49,14 @@
     }
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
-    body [class$="_frame"] > [${webSidebarAttribute}]:not([data-dsh-native-wallpaper]) {
+    body [class$="_frame"] > [${webWallpaperAttributes.sidebar}]:not([data-dsh-native-wallpaper]) {
       background: var(--dsh-web-sidebar-wallpaper) left top / 100% 100% no-repeat transparent !important;
     }
+    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper]) {
+      background: var(--dsh-web-chat-wallpaper) center / cover no-repeat border-box !important;
+    }
+    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper])::before,
+    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper])::after,
     [data-dsh-native-wallpaper="chat"]::before,
     [data-dsh-native-wallpaper="plugins"]:not([data-scrolled])::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
@@ -108,7 +116,7 @@
   let marked = [];
   let installedPanes = new Map();
   const wallpaperCache = new Map();
-  let webSidebar;
+  const webWallpapers = new Map();
   const ids = new WeakMap();
   const observed = new Set();
   const chatWindows = new Map();
@@ -186,9 +194,9 @@
     clearPluginTabs();
 
     const needsHandoff = decorated.size > 0 || marked.length > 0 || waitingForWebPaint;
-    syncWebSidebar();
+    syncWebWallpapers();
     synchronizeDecoration(new Set());
-    // Reveal the sidebar wallpaper in Chromium in the same paint as Web glass.
+    // Reveal the prepared wallpapers in Chromium in the same paint as Web glass.
     // Keep the native backing until Chromium has had a chance to draw both.
     markPanes([]);
     if (!needsHandoff) {
@@ -474,6 +482,7 @@
       style: material,
       ...(pane === 'sidebar' && material === 'clear' && !tint &&
         css.getPropertyValue('--dsh-glass-clear-highlight-mix').trim() !== '0%' ? {sidebarHandoff: true} : {}),
+      ...(pane === 'chat' && material === 'regular' && element.hasAttribute('data-message-bubble') ? {chatHandoff: true} : {}),
       ...(rgba ? {tint: rgba} : {}),
     };
   }
@@ -653,8 +662,13 @@
       if (chat) {
         const before = getComputedStyle(chat, '::before');
         const after = getComputedStyle(chat, '::after');
-        add('chat', chat, base, before.display === 'none' ? '' : wallpaperUrl(before.backgroundImage),
-          after.display === 'none' ? '' : after.backgroundColor, before.filter);
+        const image = before.display === 'none' ? '' : wallpaperUrl(before.backgroundImage);
+        const css = getComputedStyle(chat);
+        const fill = css.getPropertyValue('--dsh-glass-chat-handoff-fill').trim();
+        const filter = css.getPropertyValue('--dsh-glass-chat-handoff-filter').trim();
+        const opacity = parseFloat(css.getPropertyValue('--dsh-glass-chat-handoff-opacity')) / 100;
+        const handoff = image && fill && filter && opacity > 0 && opacity <= 1 ? {fill, filter, opacity} : null;
+        add('chat', chat, base, image, after.display === 'none' ? '' : after.backgroundColor, before.filter, handoff);
         marks.push([chat, 'data-dsh-native-wallpaper', 'chat']);
       }
     }
@@ -699,23 +713,29 @@
     return JSON.stringify(specs.map(({id,x,y,w,h,key}) => [id,x,y,w,h,key]));
   }
 
-  function syncWebSidebar() {
-    const sidebar = enabled && targets.length && !accessibility.matches
-      ? document.querySelector(paneSelectors.sidebar) : null;
-    const prepared = wallpaperCache.get('sidebar');
-    const spec = sidebar && prepared?.image
-      ? describePanes(new Map([['sidebar', sidebar]]), false).specs[0] : null;
-    const image = spec && spec.key === installedPanes.get('sidebar')?.key && spec.key === prepared?.key
-      ? prepared.image : null;
-    if (webSidebar && (webSidebar.element !== sidebar || webSidebar.image !== image)) {
-      webSidebar.element.removeAttribute(webSidebarAttribute);
-      webSidebar.element.style.removeProperty('--dsh-web-sidebar-wallpaper');
-      webSidebar = undefined;
+  function syncWebWallpapers() {
+    const roots = enabled && targets.length && !accessibility.matches &&
+      (wallpaperCache.get('sidebar')?.image || wallpaperCache.get('chat')?.image) ? findPanes(true) : new Map();
+    for (const [id, attribute] of Object.entries(webWallpaperAttributes)) {
+      const element = roots.get(id);
+      const prepared = wallpaperCache.get(id);
+      const spec = element && prepared?.image ? describePanes(new Map([[id, element]]), false).specs
+        .find(pane => pane.id === id) : null;
+      const image = spec && spec.key === installedPanes.get(id)?.key && spec.key === prepared.key
+        ? prepared.image : null;
+      const active = webWallpapers.get(id);
+      const property = `--dsh-web-${id}-wallpaper`;
+      if (active?.element === element && active?.image === image) continue;
+      if (active) {
+        active.element.removeAttribute(attribute);
+        active.element.style.removeProperty(property);
+        webWallpapers.delete(id);
+      }
+      if (!image) continue;
+      element.style.setProperty(property, `url("${image.src}")`);
+      element.setAttribute(attribute, '');
+      webWallpapers.set(id, {element, image});
     }
-    if (!image || webSidebar) return;
-    sidebar.style.setProperty('--dsh-web-sidebar-wallpaper', `url("${image.src}")`);
-    sidebar.setAttribute(webSidebarAttribute, '');
-    webSidebar = {element: sidebar, image};
   }
 
   function releaseWallpaper(entry) {
@@ -756,7 +776,7 @@
     if (!blob) throw new Error('Could not prepare wallpaper');
     const png = new Uint8Array(await blob.arrayBuffer());
     let image;
-    if (spec.id === 'sidebar' && spec.image) {
+    if (Object.hasOwn(webWallpaperAttributes, spec.id) && spec.image) {
       const url = URL.createObjectURL(blob);
       try {
         const preview = new Image();
@@ -793,7 +813,7 @@
     watchResolution();
     if (!enabled || waitingForWebPaint) return;
     const allowNative = shouldUseNative();
-    if (!allowNative && webSidebar) syncWebSidebar();
+    if (!allowNative && webWallpapers.size) syncWebWallpapers();
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const roots = findPanes(allowNative);
@@ -1016,7 +1036,7 @@
       console.warn('Native glass unavailable:', error);
       enabled = false;
       clearPluginTabs();
-      syncWebSidebar();
+      syncWebWallpapers();
       synchronizeDecoration(new Set());
       markPanes([]);
       await afterPaint();

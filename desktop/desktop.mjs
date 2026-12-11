@@ -121,21 +121,22 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     return {x:x*zoom, y:y*zoom, w:w*zoom, h:h*zoom};
   }
   const images = [];
-  let sidebarHandoff;
+  const handoffs = [];
   const panes = requestedPanes.map(item => {
     if (!['center','chat','sidebar'].includes(item.id)) throw new Error('Invalid backdrop');
     const png = item.png;
     if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
     const handoff = item.handoffPng;
-    if (handoff != null && (item.id !== 'sidebar' || png == null ||
+    if (handoff != null && (item.id === 'center' || png == null ||
         !(handoff instanceof Uint8Array) || handoff.byteLength > 16_000_000)) {
-      throw new Error('Invalid sidebar handoff image');
+      throw new Error('Invalid backdrop handoff image');
     }
-    if (item.id === 'sidebar') sidebarHandoff = handoff;
+    const handoffIndex = handoff == null ? null : requestedPanes.length + handoffs.length;
+    if (handoff != null) handoffs.push(Buffer.from(handoff));
     images.push(png == null ? null : Buffer.from(png));
-    return {id:item.id, ...geometry(item), ...(item.id === 'sidebar' && png != null ? {replaceHandoff:true} : {})};
+    return {id:item.id, ...geometry(item), ...(item.id !== 'center' && png != null ? {handoffIndex} : {})};
   });
-  if (sidebarHandoff) images.push(Buffer.from(sidebarHandoff));
+  images.push(...handoffs);
   const ids = new Set();
   const regions = requested.map(item => {
     const frame = geometry(item, false);
@@ -148,7 +149,9 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
     ids.add(item.id);
     return {id:item.id, ...frame, clip, style:item.style, level, dark:item.dark === true,
-      ...(tint ? {tint} : {}), sidebarHandoff:item.sidebarHandoff === true && item.style === 'clear' && !tint,
+      ...(tint ? {tint} : {}),
+      ...(item.sidebarHandoff === true && item.style === 'clear' && !tint ? {handoffPane: 'sidebar'} : {}),
+      ...(item.chatHandoff === true && item.style === 'regular' && !tint ? {handoffPane: 'chat'} : {}),
       radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
   });
   active.add(window);

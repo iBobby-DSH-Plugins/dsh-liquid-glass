@@ -35,10 +35,11 @@ body[data-ds-dark-theme] {
 
 // Both reflections live in one background layer, clipped to the surface's rounded edge.
 function edgeReflection(light: string, {top, bottom}: EdgeProfile) {
+  const distance = (index: number) => `${edgeReflectionStops[index]}px * var(--dsh-glass-edge-width, 1)`;
   const stop = (strength: number, position: string) =>
-    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * ${strength}), transparent) ${position}`;
-  const topStops = top.map((strength, index) => stop(strength, `${edgeReflectionStops[index]}px`));
-  const bottomStops = bottom.map((strength, index) => stop(strength, `calc(100% - ${edgeReflectionStops[index]}px)`)).reverse();
+    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * var(--dsh-glass-edge-strength, 1) * ${strength}), transparent) ${position}`;
+  const topStops = top.map((strength, index) => stop(strength, `calc(${distance(index)})`));
+  const bottomStops = bottom.map((strength, index) => stop(strength, `calc(100% - ${distance(index)})`)).reverse();
   return `linear-gradient(to bottom, ${[...topStops, ...bottomStops].join(', ')})`;
 }
 
