@@ -9,4 +9,4 @@
     plugin --profile desktop add "/path/to/local-dsh-liquid-glass-0.1.0.tgz"
   ```
 
-- **原生玻璃版**：从 [GitHub Releases](https://github.com/iBobbyTS/dsh-liquid-glass/releases) 下载 DMG，将应用拖入「应用程序」。插件已内置。
+- **原生玻璃版**：从 [GitHub Releases](https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass/releases) 下载 DMG，将应用拖入「应用程序」。插件已内置。
