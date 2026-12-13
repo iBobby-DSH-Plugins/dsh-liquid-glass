@@ -3,7 +3,6 @@
   if (!bridge || document.getElementById('dsh-glass-pilot-style')) return;
   const pluginSelector = 'style[data-dsh-liquid-glass]';
   const targetAttribute = 'data-dsh-native-targets';
-  const nativeHoverAttribute = 'data-dsh-native-hover';
   const nativeTabsAttribute = 'data-dsh-native-segments';
   const pluginTabsSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]';
   const pluginBarSelector = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]):has([data-plugin-toolbar]:not([hidden]))';
@@ -30,8 +29,8 @@
     chat: '[data-conversation-region="chat"][data-content-phase="active"]',
   };
   const effectAttributes = new Set([
-    'data-dsh-native-glass', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
-    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeHoverAttribute, nativeTabsAttribute,
+    'data-dsh-native-glass', 'data-dsh-native-covered', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
+    'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeTabsAttribute,
     menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, ...Object.values(webWallpaperAttributes),
   ]);
   let targetSource = null;
@@ -47,6 +46,7 @@
       outline: 2px solid var(--dsw-alias-label-primary, Highlight);
       outline-offset: 2px;
     }
+    body [data-dsh-native-covered] { clip-path: inset(50%) !important; }
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     body [class$="_frame"] > [${webWallpaperAttributes.sidebar}]:not([data-dsh-native-wallpaper]) {
@@ -216,6 +216,16 @@
   function focusChanged(value) {
     ++focusVersion;
     focused = value;
+    // A failed IPC transaction restores Web paint. Retry on the next focus
+    // boundary instead of spinning or disabling this window permanently.
+    if (focused && !enabled) {
+      void bridge.available().then(available => {
+        if (available && focused && !enabled) {
+          enabled = true;
+          presentationChanged();
+        }
+      }).catch(() => {});
+    }
     pointerPosition = undefined;
     presentationChanged();
   }
@@ -231,7 +241,7 @@
 
   function updatePointer() {
     if (!shouldUseNative() || !hoverMedia.matches || pointerUpdateQueued) return;
-    if (!nativeMenus && !marked.some(([, attribute]) => attribute === nativeHoverAttribute)) {
+    if (!nativeMenus && !installedPanes.size) {
       queueUpdate();
       return;
     }
@@ -436,12 +446,15 @@
   function visibleFrame(element, id, pane, material, tint, clipTop = 0, clipBottom = innerHeight) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
+    if (element.closest('[data-animating], [data-dragging]')) return;
     const css = getComputedStyle(element);
     if (css.visibility !== 'visible' || Number(css.opacity) === 0) return;
     let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = Math.min(innerHeight, clipBottom);
     const headerScroller = element.closest(pinnedPluginBar)?.parentElement;
     for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       if (parent === headerScroller) continue;
+      if (parent.getAnimations().some(animation => animation.playState === 'running' &&
+          animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'translate' in frame || 'opacity' in frame))) return;
       const css = getComputedStyle(parent);
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
       const clipY = /hidden|clip|auto|scroll/.test(css.overflowY);
@@ -468,7 +481,7 @@
     const visibleLeft = Math.max(left, rect.left), visibleRight = Math.min(right, rect.right);
     const visibleTop = Math.max(top, rect.top), visibleBottom = Math.min(bottom, rect.bottom);
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
-    if (pane !== 'chat') {
+    if (css.pointerEvents !== 'none') {
       const middle = document.elementFromPoint((visibleLeft + visibleRight) / 2, (visibleTop + visibleBottom) / 2);
       if (!middle || !element.contains(middle)) return;
     }
@@ -595,25 +608,110 @@
     return /url\("([^"]+)"\)/.exec(value)?.[1] ?? '';
   }
 
+  const surfaceColors = new WeakMap();
+  const surfaceIds = new WeakMap();
+  let surfaceCount = 0;
+
+  // Backdrop adapters for wallpaper, sticky content and portals are separate
+  // from target matching. A new ordinary control needs no new pane selector.
+  function resolveSurface(element, roots, start = element.parentElement) {
+    for (const pane of ['sidebar', 'plugins', 'center', 'chat']) {
+      if (roots.get(pane)?.contains(element)) return {pane};
+    }
+    const shell = element.closest(shellSelector);
+    if (!shell) return;
+    const fills = [];
+    let branch;
+    for (let node = start; node && node !== shell; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.display === 'contents') continue;
+      branch = node;
+      // Opaque images, filters and overlapping floating layers cannot be
+      // moved behind the WebContents without changing pixels outside the lens.
+      if (css.backgroundImage !== 'none' || css.backdropFilter !== 'none' ||
+          css.opacity !== '1' || css.mixBlendMode !== 'normal' || css.position === 'fixed') return;
+      if (css.backgroundColor !== 'rgba(0, 0, 0, 0)' || node.hasAttribute('data-dsh-native-fill')) fills.push(node);
+    }
+    if (!branch || branch.closest('[data-animating], [data-dragging]')) return;
+    const column = branch;
+    const viewport = shell.getBoundingClientRect();
+    // A full-window layer can extend outside its layout track. Only suppress
+    // columns completely behind that layer, and only while AppKit owns it.
+    const covers = (a, b) => a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom;
+    const cover = fills.find(node => covers(node.getBoundingClientRect(), viewport));
+    if (cover) branch = cover;
+    const rect = branch.getBoundingClientRect();
+    if (!covers(rect, element.getBoundingClientRect()) && column !== branch) return;
+    const covered = [];
+    if (rect.width < 1 || rect.height < 1) return;
+    const base = getComputedStyle(branch).getPropertyValue('--dsw-alias-bg-base').trim() || getComputedStyle(shell).backgroundColor;
+    const rgb = colorComponents(base) ?? colorComponents(getComputedStyle(branch).backgroundColor);
+    if (!rgb || rgb[3] !== 255) return;
+    const backdrops = new Map([[branch, rgb]]);
+    for (const node of fills) {
+      // Inspect the live theme even if a previous frame cleared this fill.
+      const cleared = node.hasAttribute('data-dsh-native-fill');
+      if (cleared) node.removeAttribute('data-dsh-native-fill');
+      const rgba = colorComponents(getComputedStyle(node).backgroundColor);
+      if (cleared) node.setAttribute('data-dsh-native-fill', '');
+      if (!rgba) continue;
+      if (rgba[3] !== 255) return;
+      if (node === branch || rgba.some((v,i) => Math.abs(v - rgb[i]) > 1)) {
+        if (!covers(rect, node.getBoundingClientRect())) return;
+        backdrops.set(node, rgba);
+      }
+    }
+    // Transparent overlay hosts have no paint. Their children still
+    // participate in hit testing in visibleFrame.
+    for (const sibling of shell.children) {
+      if (sibling === column || getComputedStyle(sibling).pointerEvents === 'none') continue;
+      const box = sibling.getBoundingClientRect();
+      if (Math.min(rect.right, box.right) - Math.max(rect.left, box.left) > 12 &&
+          Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top) > 12) {
+        if (!cover || !covers(rect, box)) return;
+        covered.push(sibling);
+      }
+    }
+    // Paint from the outermost backing to the innermost. A nested button
+    // can sit on a rounded card with a different fill from the column.
+    if (roots.size + [...backdrops.keys()].filter(node => !roots.has(surfaceIds.get(node))).length > 12) return;
+    for (const node of [branch, ...fills.slice().reverse()]) {
+      if (!backdrops.has(node)) continue;
+      if (!surfaceIds.has(node)) surfaceIds.set(node, 'surface-' + ++surfaceCount);
+      surfaceColors.set(node, backdrops.get(node));
+      roots.set(surfaceIds.get(node), node);
+    }
+    return {pane: surfaceIds.get(branch), fills, covered};
+  }
+
+  // A gap between controls ends the lens, not the column behind it. Keep
+  // only previously exposed, opaque layout columns, never nested card fills
+  // or fullscreen overlays. Active lenses get the pane budget first.
+  function retainColumns(roots) {
+    const retained = [];
+    for (const [node, attr] of marked) {
+      if (attr !== 'data-dsh-native-fill' || !node.isConnected ||
+          !surfaceIds.has(node) || roots.has(surfaceIds.get(node)) ||
+          !node.parentElement?.matches(shellSelector)) continue;
+      const route = resolveSurface(node, roots, node);
+      if (route?.covered?.length) roots.delete(route.pane);
+      else if (route?.fills?.includes(node)) retained.push([node, attr, '']);
+    }
+    return retained;
+  }
+
   function findPanes(allowGlass) {
     const roots = new Map();
-    if (!allowGlass) return roots;
-    for (const {pane, scope} of targets) {
-      if (scope) continue;
-      if (roots.has(pane)) continue;
+    if (!allowGlass || !targets.length) return roots;
+    for (const pane of Object.keys(paneSelectors)) {
       const element = document.querySelector(paneSelectors[pane]) ?? (pane === 'chat'
         ? document.querySelector('[data-conversation-region="chat"][data-content-phase="hero"]') : null);
       if (element) roots.set(pane, element);
     }
-    if (targets.some(rule => rule.pane === 'chat' && rule.hover)) {
-      const header = document.querySelector(conversationHeaderSelector);
-      if (header) roots.set('center', header);
-    }
-    if (targets.some(rule => rule.scope === 'plugins')) {
-      // Keep the center backdrop attached throughout sticky-header scrolling.
-      const panel = document.querySelector(pluginPanelSelector);
-      if (panel) roots.set('plugins', panel);
-    }
+    const header = document.querySelector(conversationHeaderSelector);
+    if (header) roots.set('center', header);
+    const panel = document.querySelector(pluginPanelSelector);
+    if (panel) roots.set('plugins', panel);
     return roots;
   }
 
@@ -627,7 +725,7 @@
     observedPixelRatio = pixelRatio;
   }
 
-  function describePanes(roots, allowNative) {
+  function describePanes(roots) {
     const specs = [];
     const marks = [];
     function add(id, element, fill, image = '', tint = '', filter = '', handoff = null) {
@@ -657,7 +755,7 @@
       add('center', center, base);
       marks.push([center, 'data-dsh-native-fill', ''], [root, 'data-dsh-native-fill', '']);
       if (pluginBar) {
-        marks.push([pluginBar, 'data-dsh-native-wallpaper', 'plugins'], [pluginBar, nativeHoverAttribute, 'plugins']);
+        marks.push([pluginBar, 'data-dsh-native-wallpaper', 'plugins']);
       }
       if (chat) {
         const before = getComputedStyle(chat, '::before');
@@ -686,13 +784,17 @@
         css.getPropertyValue('--dsh-glass-sidebar-scrim').trim(), '', handoff);
       if (visible) marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
     }
-    if (allowNative) {
-      for (const {id} of specs) {
-        const pane = id === 'center' ? 'chat' : id;
-        if (roots.has(id) && targets.some(rule => rule.pane === pane && rule.hover)) {
-          marks.push([roots.get(id), nativeHoverAttribute, pane]);
-        }
-      }
+    // Ordinary surfaces borrow a flat backing from their own layout branch.
+    // Never make the whole window transparent to expose one control.
+    for (const [id, root] of roots) {
+      if (!id.startsWith('surface-')) continue;
+      const rect = root.getBoundingClientRect();
+      const x = Math.max(0, rect.left), y = Math.max(0, rect.top);
+      const w = Math.min(innerWidth, rect.right) - x, h = Math.min(innerHeight, rect.bottom) - y;
+      if (w < 1 || h < 1) continue;
+      const solid = surfaceColors.get(root);
+      const radius = parseFloat(getComputedStyle(root).borderTopLeftRadius) || 0;
+      specs.push({id, x, y, w, h, solid, radius, key: JSON.stringify([solid, radius])});
     }
     return {specs, marks};
   }
@@ -823,12 +925,11 @@
       if (chat) chatResize.observe(chat);
       observedChat = chat;
     }
-    const header = roots.get('center');
     const pluginPanel = roots.get('plugins');
     const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
     const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector)?.getBoundingClientRect();
     const stickyBottom = pluginBar?.parentElement.scrollTop > 0 ? stickyHeader?.bottom ?? 0 : 0;
-    const hovered = roots.has('chat') || header || pluginPanel ? hoveredElements() : [];
+    const hovered = allowNative ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
     const menuRule = allowNative && targets.find(({portal}) => portal === 'menu');
@@ -836,32 +937,25 @@
     for (const menu of menus) entries.set(menu.frame.id, {element: menu.element, pane: 'menu'});
     for (const {selector, pane, scope, material, tint, hover, portal, anchor, transient} of allowNative ? targets : []) {
       if (portal) continue;
-      const root = roots.get(scope ?? pane);
-      const headerHover = hover && !scope && pane === 'chat' ? header : undefined;
-      if (!root && !headerHover) continue;
       let candidates;
-      if (hover && pane === 'sidebar') {
-        // DSH uses :hover to show the same row's chevron and actions.
-        candidates = hoverMedia.matches ? root.querySelectorAll(`:is(${selector}):hover`) : [];
-      } else if (hover) {
-        candidates = hovered.filter(element => (root?.contains(element) || headerHover?.contains(element))
-          && element.matches(selector));
-      } else if (transient) {
-        // A single newly mounted floating control must reach AppKit in the
-        // first geometry update. visibleFrame still clips it to its pane.
-        const element = root.querySelector(selector);
-        candidates = element ? [element] : [];
-      } else if (pane === 'chat') {
-        activeChatRules.add(selector);
-        candidates = chatWindow(root, selector);
+      if (hover) {
+        candidates = hovered.filter(element => element.matches(selector));
+        // CSS can keep a sidebar row hovered through its icon swap.
+        if (pane === 'sidebar' && hoverMedia.matches && roots.has('sidebar')) {
+          candidates = roots.get('sidebar').querySelectorAll(`:is(${selector}):hover`);
+        }
+      } else if (transient || scope || pane === 'sidebar') {
+        candidates = document.querySelectorAll(selector);
       } else {
-        candidates = root.querySelectorAll(selector);
+        activeChatRules.add(selector);
+        candidates = chatWindow(document.body, selector);
       }
       for (const element of candidates) {
         if (!ids.has(element)) ids.set(element, `region-${++count}`);
         const id = ids.get(element);
-        const regionPane = scope ?? (headerHover?.contains(element) ? 'center' : pane);
-        if (!entries.has(id)) entries.set(id, {element, pane: regionPane, material, tint, anchor});
+        if (entries.has(id)) continue;
+        const route = resolveSurface(element, roots);
+        if (route) entries.set(id, {element, ...route, material, tint, anchor, hover});
       }
     }
     for (const [selector, group] of chatWindows) {
@@ -871,10 +965,12 @@
       }
     }
     refreshChatMembers = false;
+    const retained = allowNative ? retainColumns(roots) : [];
     const elements = new Set(Array.from(entries.values(), ({element}) => element));
+    for (const [id, root] of roots) if (id.startsWith('surface-')) elements.add(root);
     for (const element of observed) if (!elements.has(element)) { resize.unobserve(element); observed.delete(element); }
     for (const element of elements) if (!observed.has(element)) { resize.observe(element); observed.add(element); }
-    const {specs, marks} = describePanes(roots, allowNative);
+    const {specs, marks} = describePanes(roots);
     const paneIds = new Set(specs.map(({id}) => id));
     const viewport = paneSignature(specs.filter(spec => spec.id !== 'sidebar'));
     if (viewport !== chatViewport) {
@@ -891,9 +987,12 @@
       }
     }
     syncPluginTabs(allowNative, menus);
-    for (const [id, {element, pane, material, tint}] of entries) {
+    // A long history must not consume the frame budget before the pointer.
+    const coveredColumns = [...entries.values()].flatMap(entry => entry.covered ?? []);
+    const ordered = [...entries].sort(([,a], [,b]) => Number(!!b.hover) - Number(!!a.hover));
+    for (const [id, {element, pane, material, tint}] of ordered) {
       if (frames.length === 20) break;
-      if (pane === 'menu') continue;
+      if (pane === 'menu' || coveredColumns.some(node => node.contains(element))) continue;
       if (!paneIds.has(pane === 'plugins' ? 'center' : pane)) continue;
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
@@ -912,15 +1011,37 @@
     }
     const backdrop = paneSignature(specs);
     const mode = allowNative ? 'native' : targets.length ? 'web' : 'off';
-    const signature = JSON.stringify([mode, frames, backdrop, menus.map(({hole}) => hole)]);
+    const owners = new Set(retained.map(([node]) => node));
+    for (const entry of entries.values()) {
+      for (const node of entry.fills ?? []) owners.add(node);
+      for (const node of entry.covered ?? []) owners.add(node);
+    }
+    const ownerIds = Array.from(owners, node => {
+      if (!ids.has(node)) ids.set(node, `region-${++count}`);
+      return ids.get(node);
+    });
+    const signature = JSON.stringify([mode, frames, backdrop, ownerIds, menus.map(({hole}) => hole)]);
     if (signature === previous) return;
     const version = presentationVersion;
     pending = true;
     try {
       // Restore Web paint before removing any native backdrop. Conversely,
       // make Web paint transparent only after the native backdrop is installed.
-      markPanes(marked.filter(([element, attribute]) =>
-        marks.some(([nextElement, nextAttribute]) => element === nextElement && attribute === nextAttribute)));
+      const remaining = marked.filter(([element, attribute]) =>
+        ((attribute === 'data-dsh-native-covered' || attribute === 'data-dsh-native-fill') && owners.has(element)) ||
+        marks.some(([nextElement, nextAttribute]) => element === nextElement && attribute === nextAttribute));
+      const retiring = marked.some(([node, attr]) => attr === 'data-dsh-native-fill' &&
+        surfaceIds.has(node) && !roots.has(surfaceIds.get(node)) && !owners.has(node));
+      markPanes(remaining);
+      if (retiring) {
+        // sendSync updates AppKit before Chromium presents this DOM change.
+        // Recompute after the Web fill paints so a new hover can reuse the
+        // backing instead of tearing it down with stale geometry.
+        previous = '';
+        await afterPaint();
+        dirty = true;
+        return;
+      }
       if (!specs.length && !frames.length) {
         if (installedWithoutPanes) bridge.updateGeometry([], []);
         installedWithoutPanes = false;
@@ -932,7 +1053,7 @@
           for (const [id, {x, y, w, h, hasWallpaper}] of installedPanes) {
             const width = Math.min(w, innerWidth - x), height = Math.min(h, innerHeight - y);
             // The stock sidebar is translucent and needs to reveal the window vibrancy.
-            if (width > 0 && height > 0 && (id !== 'sidebar' || hasWallpaper)) {
+            if (!id.startsWith('surface-') && width > 0 && height > 0 && (id !== 'sidebar' || hasWallpaper)) {
               panes.push({id, x, y, w: width, h: height});
             } else {
               installedPanes.delete(id);
@@ -952,9 +1073,9 @@
         else dirty = true;
         return;
       }
-      const reuse = specs.every(({id,key}) => installedPanes.get(id)?.key === key);
+      const reuse = specs.every(({id,key,solid}) => solid || installedPanes.get(id)?.key === key);
       const nextPanes = new Map(specs.map(({id,x,y,w,h,key,image}) => [id,{x,y,w,h,key,hasWallpaper:Boolean(image)}]));
-      const geometry = specs.map(({id,x,y,w,h}) => ({id,x,y,w,h}));
+      const geometry = specs.map(({id,x,y,w,h,solid,radius}) => ({id,x,y,w,h,...(solid ? {solid,radius} : {})}));
       let shown;
       if (reuse) {
         const response = bridge.updateGeometry(frames, geometry);
@@ -962,6 +1083,7 @@
         shown = response.ids;
       } else {
         const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => {
+          if (colors.solid) return {id,x,y,w,h,solid:colors.solid,radius:colors.radius};
           if (installedPanes.get(id)?.key === key) return {id,x,y,w,h};
           const {png, handoffPng} = await paint({id,key,...colors});
           return {id,x,y,w,h,png,handoffPng};
@@ -996,7 +1118,12 @@
       if (switchingToNative || menus.some(({element}) => !decorated.has(element)) || marks.some(([element, attribute]) =>
         !marked.some(([node, name]) => node === element && name === attribute))) {
         await afterPaint();
-        const current = describePanes(findPanes(allowNative), allowNative);
+        const currentRoots = findPanes(allowNative);
+        for (const {element, fills} of entries.values()) {
+          if (fills && element.isConnected) resolveSurface(element, currentRoots);
+        }
+        if (allowNative) retainColumns(currentRoots);
+        const current = describePanes(currentRoots);
         const currentMenus = menuRule ? describeMenus(menuRule) : {items: []};
         if (shell !== currentMenus.shell || JSON.stringify(menus.map(({frame, hole}) => [frame, hole])) !==
             JSON.stringify(currentMenus.items.map(({frame, hole}) => [frame, hole]))
@@ -1006,8 +1133,9 @@
           return;
         }
       }
-      if (version !== presentationVersion) {
+      if (version !== presentationVersion || (dirty && !reuse)) {
         dirty = true;
+        previous = '';
         return;
       }
       previous = signature;
@@ -1024,6 +1152,8 @@
           if (entry?.menu && (!shownIds.has(entry.menu.frame.id) || !entry.menu.element.contains(entry.element))) continue;
           if (entry?.element.isConnected && (entry.pane === 'menu' || roots.get(entry.pane)?.contains(entry.element))) {
             active.add(entry.element);
+            for (const sibling of entry.covered ?? []) marks.push([sibling, 'data-dsh-native-covered', '']);
+            for (const fill of entry.fills ?? []) marks.push([fill, 'data-dsh-native-fill', '']);
           }
         }
       }
@@ -1031,10 +1161,14 @@
       const shownMenus = menus.filter(({element}) => active.has(element));
       syncMenus(shownMenus.length ? shell : null, shownMenus);
       if (active.size) nativePresentationVersion = version;
+      marks.push(...retained);
       markPanes(waitForSidebar ? marks.filter(([element]) => element !== sidebar) : marks);
     } catch (error) {
       console.warn('Native glass unavailable:', error);
       enabled = false;
+      previous = '';
+      installedPanes.clear();
+      installedWithoutPanes = false;
       clearPluginTabs();
       syncWebWallpapers();
       synchronizeDecoration(new Set());
@@ -1071,6 +1205,9 @@
   accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
+  for (const event of ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel']) {
+    document.addEventListener(event, schedule, true);
+  }
   function rememberPointer(event) {
     if (event.pointerType === 'touch') return;
     pointerPosition = [event.clientX, event.clientY];

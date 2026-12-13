@@ -76,7 +76,9 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(checkbox(settings).props.checked);
     const [style, refraction] = surfaces().props.children;
     assert.equal(style.type, 'style');
-    assert.match(style.props.children, /button\[data-compaction-seq\]/);
+    for (const output of [style.props.children, style.props['data-dsh-native-targets']]) {
+      assert.doesNotMatch(output, /data-process-activity|data-compaction-seq/);
+    }
     assert.equal(style.props['data-dsh-liquid-glass'], '');
     const targets = JSON.parse(style.props['data-dsh-native-targets']);
     assert.deepEqual(targets[0], {
@@ -89,11 +91,10 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(quote);
     assert.equal(quote.pane, 'chat');
     assert.equal(quote.hover, undefined);
-    const nativeOnly = target => target.scope === 'plugins' || target === quote;
     // The installed renderer rejects the entire manifest above either limit.
     assert.ok(targets.length <= 20 && style.props['data-dsh-native-targets'].length <= 16_384);
     const readingSurfaces = ['todo-panel', 'data-goal-bar', 'data-queue-dock', 'data-variant="think"',
-      'data-process-activity', 'data-compaction-seq', 'toBottomSlot', 'data-session-panel="docked"'];
+      'toBottomSlot', 'data-session-panel="docked"'];
     for (const marker of readingSurfaces) {
       const matching = targets.filter(({selector}) => selector.includes(marker));
       assert.equal(matching.length, 1, marker);
@@ -101,7 +102,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       assert.equal(matching[0].hover, undefined, marker);
     }
     for (const target of targets.slice(0, -1)) {
-      const regular = nativeOnly(target) || readingSurfaces.some(marker => target.selector.includes(marker));
+      const regular = target.scope === 'plugins' || target === quote ||
+        target.selector.includes('[data-sidebar-right-guide] :is(') || readingSurfaces.some(marker => target.selector.includes(marker));
       assert.equal(target.material, regular ? 'regular' : 'clear');
     }
     const menu = targets.find(({portal}) => portal === 'menu');
@@ -110,17 +112,16 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(targets.some(target => target.hover && target.pane === 'chat'));
     for (const target of targets) {
       const {selector, hover} = target;
-      assert.doesNotMatch(selector, /:hover/);
+      assert.doesNotMatch(selector, /:hover$/);
       const webSelector = hover ? `:is(${selector}):hover` : selector;
-      assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), !nativeOnly(target));
+      assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), true);
     }
     const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
     const guide = webTargets.filter(target => target.selector.includes('[data-sidebar-right-guide]'));
     assert.deepEqual(guide.map(({material, hover}) => [material, hover]), [['regular', true], ['clear', true]]);
-    const shared = webTargets.filter(target => !guide.includes(target));
-    assert.deepEqual(shared, targets.filter(target => !nativeOnly(target))
+    assert.deepEqual(webTargets, targets
       .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
-    const bubbleSelector = shared.at(-1).selector;
+    const bubbleSelector = webTargets.at(-1).selector;
     assert.equal(materialSelect().props.selectedId, bubbleMaterial);
     const bubbleRule = `:is(${bubbleSelector}):not([data-dsh-native-glass]) {`;
     const bubbleStart = style.props.children.indexOf(bubbleRule);

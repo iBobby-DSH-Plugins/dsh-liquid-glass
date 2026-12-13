@@ -1,6 +1,6 @@
 import { app } from 'electron';
 import { createServer } from 'node:http';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export async function initializeFixture() {
@@ -31,6 +31,10 @@ export async function initializeFixture() {
   mkdirSync(join(state, 'workspace'), {recursive: true, mode: 0o700});
   mkdirSync(profile, {recursive: true, mode: 0o700});
   const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'];
+  // Test the external installation with the same no-embedding build as production.
+  for (const name of ['@local/dsh-liquid-glass', '@local/hatch-dsh-theme-cyrene-reverie']) {
+    if (existsSync(join(profile, 'node_modules', name, 'package.json'))) bundles.push(name);
+  }
   writeFileSync(join(profile, 'package.json'), JSON.stringify({
     name: 'dsh-profile-desktop', private: true,
     dsh: { profile: { bundles: bundles } },

@@ -1,13 +1,10 @@
-import {glassTarget, nativeGlassCss, sidebarToneCss} from './glass-surface';
+import {glassSurface, glassTarget, nativeGlassCss, sidebarToneCss} from './glass-surface';
 import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarTrigger, sidebarSettings, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
 const chat = '[data-conversation-region="chat"]';
 export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
-const compactionToggle = `${chat} button[data-compaction-seq]`;
-const processHeader = `${chat} [data-step-process] button[data-process-activity][aria-expanded="true"]`;
-const historyHeaders = `:is(${thinkingHeader}, ${compactionToggle}, ${processHeader})`;
 const composer = `${chat} [data-composer-seat]`;
 const todo = 'section[data-testid="todo-panel"]';
 const goal = '[data-goal-bar] > div';
@@ -28,7 +25,7 @@ function hostClass(name: string) {
 const toBottom = `${chat} ${hostClass('toBottomSlot')} > button${hostClass('toBottom')}[aria-label]`;
 const chatTextInteraction = '[data-text-interaction-surface][aria-hidden="false"]';
 const quoteSlot = '[data-slot="conversation.chat.text-interaction"]';
-const quoteAction = `${chat} ${chatTextInteraction} > ${quoteSlot} > button${hostClass('action')}:not(:disabled, [aria-disabled="true"])`;
+const quoteBar = `${chat} ${chatTextInteraction} ${quoteSlot} [data-selection-action-bar]`;
 
 // Shared Button also produces icon controls when compact ghost buttons render
 // a bare SVG or the primitive's icon wrapper. Match that shape across DSH.
@@ -38,12 +35,8 @@ const dockTabIcon = `[data-dockkit-strip] button${namedIcon}`;
 const iconButton = `button:is(${hostClass('iconButton')}, ${compactGhostIcon}, ${dockTabIcon}):not(:disabled, [aria-disabled="true"])`;
 const guide = '[data-sidebar-right-guide]';
 const guideMenu = `${guide} [data-sidebar-right-guide-entry] button[aria-haspopup="menu"]:not(:disabled, [aria-disabled="true"])`;
-const guideCard = `${guide} :is([data-sidebar-right-guide-entry], button${hostClass('entry')}[aria-haspopup="menu"]):not(:disabled, [aria-disabled="true"], :has(button[aria-haspopup="menu"]:is(:hover, [aria-expanded="true"])))`;
-// The right panel sits outside the desktop bridge's chat and sidebar roots.
-const guideTargets = [
-  glassTarget({selector: guideCard, pane: 'chat', material: 'regular', hover: true}),
-  glassTarget({selector: guideMenu, pane: 'chat', compact: true, hover: true}),
-];
+// Only the pointer over the menu trigger suppresses the parent lens.
+const guideCard = `${guide} :is([data-sidebar-right-guide-entry], button${hostClass('entry')}[aria-haspopup="menu"]):not(:disabled, [aria-disabled="true"], :has(button[aria-haspopup="menu"]:hover))`;
 const sidebarColumn = '[class$="_frame"] > [class$="_sidebarCol"]';
 const sidebarIconButton = `${sidebarColumn} ${iconButton}`;
 const otherIconButton = `${iconButton}:not(${sidebarColumn} *)`;
@@ -65,34 +58,36 @@ const refreshPlugins = `${pluginToolbar} > button[aria-busy="false"]:not(:disabl
 const morePlugins = '[data-plugin-group="extensions"] button[class$="_groupMore"]:not(:disabled, [aria-disabled="true"])';
 const addPluginGroup = `${pluginToolbar} > [role="group"][class$="_addGroup"]`;
 const addPlugin = `${addPluginGroup}:not(:has(button:disabled))`;
-const addPluginFace = `${addPlugin}[data-dsh-native-glass] button:is([class*="_addPrimary"], [class*="_addMore"])`;
+const addPluginFace = `${addPlugin} button:is([class*="_addPrimary"], [class*="_addMore"])`;
 const pluginCards = '[data-plugin-panel] :is([data-plugin-package], [data-plugin-item])[class*="_cardLink"]';
 const pluginSwitch = `${pluginCards} button[role="switch"]:not(:disabled, [aria-disabled="true"])`;
-const addPluginMenu = `body:has(${addPluginGroup} button[aria-expanded="true"]:not(:disabled)) > [data-menu-material][role="menu"][class*="_addMenu"]`;
+const menuSurface = 'body > [data-menu-material][role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
 
 const sharedTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true, anchor: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}, ${sidebarIconButton}`, pane: 'sidebar', compact: true, hover: true}),
-  glassTarget({selector: quoteAction, pane: 'chat', material: 'regular', transient: true, nativeOnly: true}),
+  glassTarget({selector: quoteBar, material: 'regular', transient: true}),
   // Keep the composer ahead of long history when Desktop reaches its frame limit.
-  glassTarget({selector: `${dockCards}, ${sessionPanel}`, pane: 'chat', material: 'regular'}),
-  glassTarget({selector: `${historyHeaders}, ${toBottom}`, pane: 'chat', material: 'regular', compact: true}),
-  glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
-  glassTarget({selector: chatControls, pane: 'chat', compact: true, hover: true}),
-  glassTarget({selector: addPlugin, pane: 'chat', scope: 'plugins', material: 'regular',
-    tint: '--dsw-alias-button-primary-fill', nativeOnly: true}),
-  glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, pane: 'chat', scope: 'plugins',
-    material: 'regular', hover: true, nativeOnly: true}),
-  glassTarget({selector: addPluginMenu, pane: 'chat', scope: 'plugins', material: 'regular', portal: 'menu',
-    tint: '--dsw-menu-surface-fill', nativeOnly: true}),
-  glassTarget({selector: `${pluginCards}:not([data-plugin-highlight])`, pane: 'chat', scope: 'plugins',
-    material: 'regular', hover: true, nativeOnly: true}),
-  glassTarget({selector: `${pluginSwitch}[aria-checked="true"]`, pane: 'chat', scope: 'plugins',
-    material: 'regular', tint: '--dsw-alias-brand-primary', nativeOnly: true}),
-  glassTarget({selector: `${pluginSwitch}[aria-checked="false"]`, pane: 'chat', scope: 'plugins',
-    material: 'regular', nativeOnly: true}),
+  glassTarget({selector: `${dockCards}, ${sessionPanel}`, material: 'regular'}),
+  glassTarget({selector: `${thinkingHeader}, ${toBottom}`, material: 'regular', compact: true}),
+  glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true}),
+  glassTarget({selector: guideCard, material: 'regular', hover: true}),
+  glassTarget({selector: guideMenu, compact: true, hover: true}),
+  glassTarget({selector: chatControls, compact: true, hover: true}),
+  glassTarget({selector: addPlugin, scope: 'plugins', material: 'regular',
+    tint: '--dsw-alias-button-primary-fill'}),
+  glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, scope: 'plugins',
+    material: 'regular', hover: true}),
+  glassTarget({selector: menuSurface, scope: 'plugins', material: 'regular', portal: 'menu',
+    tint: '--dsw-menu-surface-fill'}),
+  glassTarget({selector: `${pluginCards}:not([data-plugin-highlight])`, scope: 'plugins',
+    material: 'regular', hover: true}),
+  glassTarget({selector: `${pluginSwitch}[aria-checked="true"]`, scope: 'plugins',
+    material: 'regular', tint: '--dsw-alias-brand-primary'}),
+  glassTarget({selector: `${pluginSwitch}[aria-checked="false"]`, scope: 'plugins',
+    material: 'regular'}),
 ];
 
 // Match the native tone on the shared desktop wallpaper after the focus handoff.
@@ -122,19 +117,42 @@ function chatWallpaperBubbleCss(material: Material) {
 export function glassSurfaces(bubbleMaterial: Material) {
   const targets = [
     ...sharedTargets,
-    glassTarget({selector: userBubble, pane: 'chat', material: bubbleMaterial}),
+    glassTarget({selector: userBubble, material: bubbleMaterial}),
   ];
   return {
     nativeTargets: targets.map(({native}) => native),
-    webTargets: [...targets, ...guideTargets].flatMap(({web}) => web ? [web] : []),
-    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${[...targets, ...guideTargets].map(({webCss}) => webCss).join('\n')}\n${chatWallpaperBubbleCss(bubbleMaterial)}\n${surfaceStyles}\n}`,
+    webTargets: targets.map(({web}) => web),
+    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${targets.map(({webCss}) => webCss).join('\n')}\n${chatWallpaperBubbleCss(bubbleMaterial)}\n${surfaceStyles}\n}`,
   };
 }
 
-const nativeQuoteAction = `${quoteAction}[data-dsh-native-glass]`;
-const nativeQuoteSurface = `${chatTextInteraction}:has(> ${quoteSlot} > button[data-dsh-native-glass])`;
+const readingGlass = `:is(${quoteBar}, ${thinkingHeader}, ${toBottom}, ${dockCards}, ${sessionPanel})`;
 
+// Companion controls are composed by the native segmented control and menu
+// adapters. Preserve their DOM hit targets and selection ink on handoff.
+const webTab = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]:not([data-dsh-native-segments]) > span[aria-hidden="true"]';
+const webMenuRow = `${menuSurface} button[role="menuitem"]:not([data-dsh-native-glass], :disabled, [aria-disabled="true"]):is(:hover, :focus-visible, ${hostClass('selectedFill')})`;
 const surfaceStyles = `
+${glassSurface(webTab, 'chat', 'clear', true)}
+${glassSurface(webMenuRow, 'chat', 'clear', true)}
+${webMenuRow} {
+  --dsh-glass-fill: var(--dsw-alias-interactive-bg-hover);
+  --dsh-glass-opacity: 80%;
+}
+${webMenuRow}${hostClass('danger')} {
+  --dsh-glass-fill: var(--dsw-alias-interactive-bg-hover-danger);
+}
+
+/* Keep the semantic tint when the platform cannot draw a native track. */
+${pluginSwitch}[aria-checked="true"], ${addPlugin} {
+  --dsh-glass-fill: var(--dsw-alias-brand-primary);
+  --dsh-glass-opacity: 80%;
+}
+${menuSurface}:not([data-dsh-native-glass]) {
+  --dsh-glass-fill: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1));
+  --dsh-glass-opacity: 88%;
+}
+
 /* The 0.3 content factory inserts a wrapper. The desktop bridge clears
    that wrapper, but the main conversation still paints its own opaque base. */
 [data-slot="main.conversation"] > [data-phase]:has(${chat}[data-dsh-native-wallpaper="chat"]) {
@@ -142,6 +160,7 @@ const surfaceStyles = `
 }
 /* Chromium clears native targets before AppKit paints. Keep feedback in the
    control's own layer, including when a menu takes the pointer away. */
+${guideCard}:hover:not([inert]),
 ${chatControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 9%;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent),
@@ -150,11 +169,10 @@ ${chatControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed
 ${chatControls}:is([aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 16%;
 }
-${chatControls}:active {
+${guideCard}:active, ${chatControls}:active {
   --dsh-control-highlight: 21%;
 }
-/* The right pane uses Web glass even on Desktop. Tint the lens centre
-   with the icon colour so the hover stays visible on a flat backdrop. */
+/* Tint the Web fallback so compact controls stay visible on a flat backdrop. */
 ${guideMenu}:hover, ${guideMenu}[aria-expanded="true"],
 [data-sidebar-right-panel] [data-dockkit-strip] ${iconButton}:hover {
   --dsh-glass-fill: currentColor;
@@ -175,44 +193,16 @@ ${guideCard}:hover :is(${hostClass('entryDescription')}, ${hostClass('descriptio
   color: var(--dsw-alias-label-secondary, currentColor) !important;
 }
 /* Keep the Regular edge and tint through native frame replacement on resize. */
-${historyHeaders} {
-  --dsh-history-tint: 4%;
+${thinkingHeader} {
+  --dsh-thinking-tint: 4%;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%),
     inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent),
-    inset 0 0 0 64px color-mix(in srgb, currentColor var(--dsh-history-tint), transparent) !important;
+    inset 0 0 0 64px color-mix(in srgb, currentColor var(--dsh-thinking-tint), transparent) !important;
 }
-${historyHeaders}:is(:hover, :focus-visible):not(:disabled) {
-  --dsh-history-tint: 11%;
-}
-${compactionToggle}:is([aria-busy="true"], :active) {
-  --dsh-history-tint: 15%;
+${thinkingHeader}:is(:hover, :focus-visible):not(:disabled) {
+  --dsh-thinking-tint: 11%;
 }
 
-@supports (backdrop-filter: blur(1px)) {
-  ${chat} :has(> ${nativeQuoteSurface}) {
-    isolation: isolate;
-  }
-  ${chat} ${nativeQuoteSurface} {
-    z-index: auto;
-  }
-  ${chat} ${nativeQuoteSurface}::before {
-    /* Give Chromium an opaque backdrop behind the glyphs it is blurring.
-       Inset the fill so AppKit can still draw the capsule rim. */
-    content: '';
-    position: absolute;
-    inset: 2px;
-    z-index: -1;
-    border-radius: 999px;
-    background: var(--dsw-alias-button-floating-fill, Canvas);
-    pointer-events: none;
-  }
-  ${nativeQuoteAction} {
-    /* Preserve the host's order below the sticky composer. */
-    position: relative;
-    z-index: 6;
-    backdrop-filter: blur(7px) !important;
-  }
-}
 ${addPlugin} {
   border-radius: var(--dsw-radius-md);
 }
@@ -232,34 +222,49 @@ ${addPluginFace}:active {
 ${composer} :is(${goal}, ${queue})::before {
   content: none !important;
 }
-${historyHeaders}, ${toBottom}, ${dockCards}, ${sessionPanel} {
+${readingGlass} {
   --dsh-glass-fill: var(--dsw-alias-bg-layer-1, Canvas);
   --dsh-glass-opacity: 72%;
   --dsh-glass-reflection: 24%;
-  --dsh-glass-refraction-finish: blur(8px) !important;
+  /* Diffuse before displacement. Blurring a clipped SVG output leaves
+     partly transparent edges that reveal the original sharp glyphs. */
+  --dsh-glass-filter: var(--dsh-reading-filter, blur(8px)) !important;
 }
-${historyHeaders} {
+${thinkingHeader} {
   border-radius: var(--dsw-radius-sm, 8px) !important;
   padding-inline: 6px !important;
   box-sizing: border-box;
 }
-${thinkingHeader} > [data-disclosure-row], ${compactionToggle}, ${processHeader},
+${thinkingHeader} > [data-disclosure-row],
 ${composer} ${todo} button[aria-expanded] > ${hostClass('progress')} {
   color: var(--dsw-alias-label-primary-dimmed, CanvasText) !important;
 }
-${historyHeaders}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosure-row] {
+${thinkingHeader}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosure-row] {
   color: var(--dsw-alias-label-primary, CanvasText) !important;
 }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   @supports (backdrop-filter: blur(1px)) {
-    /* DSH normally fades to a solid background after 36px. Let the native
-       dock show through, while still obscuring messages behind the seat. */
-    ${chat}[data-content-phase="active"] [data-composer-seat]:has(:is(${todo}, ${goal}, ${queue})[data-dsh-native-glass]) {
-      background: linear-gradient(transparent, color-mix(in srgb, var(--dsw-alias-bg-base, Canvas) 48%, transparent) 36px) !important;
-      backdrop-filter: blur(14px);
+    /* The seat must not become a backdrop root. Keep the same fade when
+       AppKit hands off so each lens can sample the scrolling DOM directly. */
+    ${chat}[data-content-phase="active"] [data-composer-seat]:has(:is(${todo}, ${goal}, ${queue})) {
+      background: linear-gradient(transparent, var(--dsw-alias-bg-base, Canvas) 72px) !important;
     }
-    :is(${thinkingHeader}, ${toBottom})[data-dsh-native-glass] {
-      backdrop-filter: blur(8px) !important;
+    /* AppKit sees the wallpaper only. Keep the Regular displacement and
+       diffusion above DOM text in both modes, including the first paint
+       before the size-specific SVG filter is ready. */
+    ${readingGlass} {
+      backdrop-filter: var(--dsh-glass-filter, blur(8px)) !important;
+    }
+    ${readingGlass}[data-dsh-native-glass] {
+      background-color: color-mix(in srgb, var(--dsh-glass-fill) var(--dsh-glass-opacity), transparent) !important;
+    }
+    :is(${quoteBar}, ${dockCards}, ${toBottom}) {
+      --dsh-glass-fill: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 88%, var(--dsw-alias-label-primary, CanvasText));
+      --dsh-glass-opacity: 64%;
+    }
+    :is(${quoteBar}, ${dockCards}, ${toBottom})[data-dsh-native-glass] {
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%),
+        inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent) !important;
     }
   }
 }
@@ -293,10 +298,6 @@ ${updateButton} {
   z-index: 2;
 }
 @media (hover: hover) {
-  ${sidebarRows}:where([data-dsh-native-hover="sidebar"] *):hover {
-    /* Chromium can keep :hover on a departed row during a scroll gesture. */
-    background-color: transparent !important;
-  }
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {

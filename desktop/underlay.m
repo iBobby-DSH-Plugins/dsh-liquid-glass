@@ -387,7 +387,12 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             BOOL chatWallpaper = [key isEqualToString:@"chat"];
             NSView *imageView = layer.images[key];
             if (!imageView) {
-                if (chatWallpaper) {
+                if (pane[@"solid"]) {
+                    imageView = [[NSView alloc] initWithFrame:Frame(pane)];
+                    imageView.wantsLayer = YES;
+                    imageView.layer.masksToBounds = YES;
+                    imageView.layer.cornerCurve = kCACornerCurveCircular;
+                } else if (chatWallpaper) {
                     imageView = [[NSView alloc] initWithFrame:Frame(pane)];
                     imageView.wantsLayer = YES;
                     imageView.layer.masksToBounds = YES;
@@ -403,6 +408,16 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 else [layer addSubview:imageView positioned:NSWindowBelow relativeTo:nil];
             }
             if (!NSEqualRects(imageView.frame, Frame(pane))) imageView.frame = Frame(pane);
+            NSArray<NSNumber *> *solid = pane[@"solid"];
+            if (solid) {
+                imageView.layer.backgroundColor = [NSColor colorWithSRGBRed:solid[0].doubleValue / 255
+                                                                    green:solid[1].doubleValue / 255
+                                                                     blue:solid[2].doubleValue / 255
+                                                                    alpha:1].CGColor;
+                imageView.layer.cornerRadius = [pane[@"radius"] doubleValue];
+                [keptImages addObject:key];
+                continue;
+            }
             NSImage *decoded = DecodeImage(env, args[2], (uint32_t)index);
             if (decoded) {
                 if (chatWallpaper) imageView.layer.contents = (__bridge id)[decoded CGImageForProposedRect:NULL context:nil hints:nil];

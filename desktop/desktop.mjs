@@ -105,7 +105,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   const window = trustedWindow(event);
   if (!addon) return [];
   if (!Array.isArray(requested) || requested.length > 20 ||
-      !Array.isArray(requestedPanes) || requestedPanes.length > 3) throw new Error('Invalid glass frames');
+      !Array.isArray(requestedPanes) || requestedPanes.length > 12) throw new Error('Invalid glass frames');
   if (!requestedPanes.length && !requested.length) {
     clear(window);
     return [];
@@ -122,8 +122,23 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   }
   const images = [];
   const handoffs = [];
+  const paneIds = new Set();
   const panes = requestedPanes.map(item => {
-    if (!['center','chat','sidebar'].includes(item.id)) throw new Error('Invalid backdrop');
+    if (typeof item.id !== 'string' || paneIds.has(item.id) ||
+        (!['center','chat','sidebar'].includes(item.id) && !/^surface-[1-9][0-9]{0,8}$/.test(item.id))) {
+      throw new Error('Invalid backdrop');
+    }
+    paneIds.add(item.id);
+    if (item.id.startsWith('surface-')) {
+      const {solid, radius} = item;
+      if (!Array.isArray(solid) || solid.length !== 4 || solid[3] !== 255 ||
+          solid.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255) ||
+          !Number.isFinite(radius) || radius < 0 || item.png != null || item.handoffPng != null) {
+        throw new Error('Invalid surface background');
+      }
+      images.push(null);
+      return {id:item.id, ...geometry(item), solid, radius: Math.min(radius, item.w / 2, item.h / 2) * zoom};
+    }
     const png = item.png;
     if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
     const handoff = item.handoffPng;

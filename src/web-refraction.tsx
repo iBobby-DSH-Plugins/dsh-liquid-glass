@@ -10,9 +10,9 @@ const targetAttributes = [
   'class', 'role', 'disabled', 'href', 'aria-current', 'aria-expanded', 'aria-selected', 'aria-label',
   'aria-disabled', 'aria-haspopup', 'aria-pressed', 'data-row-key', 'data-message-bubble',
   'data-variant', 'data-expanded', 'data-open', 'data-disclosure-header',
-  'data-compaction-seq', 'data-step-process', 'data-process-activity',
   'data-composer-seat', 'data-testid', 'data-goal-bar', 'data-queue-dock',
   'data-session-panel', 'data-session-panel-motion',
+  'aria-checked', 'data-menu-phase', 'data-anchor-side', 'data-submenu-layout', 'aria-hidden',
   'data-turn-tail', 'data-clock', 'data-active', 'data-unavailable',
   'data-forge-header', 'data-sidebar-right-expand', 'data-disabled',
   'data-forge-current-branch', 'data-forge-base-branch', 'data-forge-worktree', 'data-sidebar-workspace-header',
@@ -181,7 +181,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         if (!(record.target instanceof HTMLElement)) continue;
         const inContext = Boolean(record.target.closest(targetContext));
         const relevant = record.type === 'attributes'
-          ? inContext || record.target.matches(targetStructure) || contextAttributes.includes(record.attributeName ?? '')
+          ? inContext || observed.has(record.target) || record.target.matches(structure) || contextAttributes.includes(record.attributeName ?? '')
           : Array.from(record.addedNodes).some(node => node instanceof HTMLElement &&
             (node.matches(structure) || node.querySelector(structure))) ||
             Array.from(record.removedNodes).some(node => node instanceof HTMLElement &&

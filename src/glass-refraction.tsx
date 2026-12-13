@@ -112,11 +112,19 @@ export function RefractionFilters({lenses}: {lenses: Lens[]}) {
         <feImage href={lens.map} preserveAspectRatio="none" x="0" y="0" width={lens.width} height={lens.height} result="rim"/>
         <feDisplacementMap in="SourceGraphic" in2="rim" scale={displacementScale} xChannelSelector="R" yChannelSelector="G"/>
       </filter>)}
+      {/* The Electron window is transparent. Fill the missing alpha behind
+          the refracted image so the unfiltered transcript cannot bleed back
+          through it. Opaque Web backdrops pass through unchanged. */}
+      <filter id="dsh-reading-backdrop" colorInterpolationFilters="sRGB">
+        <feFlood floodColor="var(--dsw-alias-bg-layer-1, Canvas)" floodOpacity="0.94" result="paper"/>
+        <feComposite in="SourceGraphic" in2="paper" operator="over"/>
+      </filter>
     </defs>
     <style>{`
       @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
         ${lenses.map(lens => `
           :is([${lensAttributes.sidebar}="${lens.id}"], [${lensAttributes.chat}="${lens.id}"]) {
+            --dsh-reading-filter: blur(8px) url(#${lens.id}) url(#dsh-reading-backdrop);
             --dsh-glass-filter: url(#${lens.id}) var(--dsh-glass-refraction-finish, blur(0.8px));
           }
         `).join('')}

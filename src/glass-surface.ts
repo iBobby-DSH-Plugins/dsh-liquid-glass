@@ -50,9 +50,9 @@ ${nativeGlass} {
 }
 `;
 
-export function glassTarget({selector, pane, scope, material = 'clear', tint, portal, compact, anchor, transient, hover = false, nativeOnly = false}: {
+export function glassTarget({selector, pane = 'chat', scope, material = 'clear', tint, portal, compact, anchor, transient, hover = false}: {
   selector: string;
-  pane: 'sidebar' | 'chat';
+  pane?: 'sidebar' | 'chat';
   scope?: 'plugins';
   material?: Material;
   tint?: `--${string}`;
@@ -61,22 +61,23 @@ export function glassTarget({selector, pane, scope, material = 'clear', tint, po
   anchor?: boolean;
   transient?: boolean;
   hover?: boolean;
-  nativeOnly?: boolean;
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
-  const nativeHover = hover ? `:not(:where([data-dsh-native-hover="${pane}"] *))` : '';
+  // Blur the menu backing only. A filter on the portal would reparent fixed submenus.
+  const surface = `:is(${activeSelector}):not(${nativeGlass})` +
+    (portal === 'menu' ? ' > :first-child[aria-hidden="true"]' : '');
   return {
     // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
       ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}),
       ...(transient ? {transient} : {}), ...(hover ? {hover} : {})},
-    web: nativeOnly ? null : {selector, pane, material, hover} satisfies WebTarget,
-    webCss: nativeOnly ? '' : glassSurface(`:is(${activeSelector}):not(${nativeGlass})${nativeHover}`, pane, material, compact, hover),
+    web: {selector, pane, material, hover} satisfies WebTarget,
+    webCss: glassSurface(surface, pane, material, compact, hover),
   };
 }
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
-function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false) {
+export function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false) {
   const blur = compact ? '6px' : '10px';
   const tone = webMaterials[material];
   const opacity = compact ? tone.compactOpacity : tone.opacity;
