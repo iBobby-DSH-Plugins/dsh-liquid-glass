@@ -514,7 +514,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
       <div class="test_settingsArea"><div class="test_triggerRow"><button id="update" class="test_indicator" aria-disabled="false">Update</button></div></div>
       <div data-slot="sidebar.footer.action"><button id="footer" aria-current="page">Footer</button></div>
       <button id="sidebar-icon" class="test_iconButton test_toggle">Sidebar icon</button>
-    </aside><div class="test_centerCol" style="width:340px"><section>
+    </aside><div class="test_centerCol" style="width:340px"><div data-slot="main.conversation"><section id="conversation" data-phase="active" style="background:#282333">
       <header data-window-drag>
         <div data-slot="conversation.session.header.actions" style="display:contents">
           <button id="mode-action">Mode</button>
@@ -541,7 +541,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           <button id="disabled-icon" class="test_iconButton" aria-disabled="true">Disabled icon</button>
         </div>
       </header>
-      <main data-conversation-region="chat" data-content-phase="active">
+      <div><main data-conversation-region="chat" data-content-phase="active">
         <div id="chat-history">
           <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
           <button id="compression" data-compaction-seq="8"><span data-compaction-icon="open">Compaction</span></button>
@@ -557,8 +557,8 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
             <div class="test_heroWorkspaceRow"><button id="hero" aria-haspopup="menu" aria-expanded="false">Hero workspace</button></div>
           </div>
         </div>
-      </main>
-    </section></div><div data-sidebar-right-panel="push" data-dockkit-strip="pane1">
+      </main></div>
+    </section></div></div><div data-sidebar-right-panel="push" data-dockkit-strip="pane1">
       <button id="dock-icon" class="_iconButton_123xe_534" aria-label="Split pane"><svg width="16" height="16"></svg></button>
       <button id="dock-add" class="_addTab_123xe_458" aria-label="New tab"><svg width="14" height="14"></svg></button>
     </div></div>`;
@@ -568,6 +568,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const fixture = id => document.getElementById(id);
     const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
     const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
+    const lit = id => getComputedStyle(fixture(id)).boxShadow.includes('inset');
     const regularFrame = id => {
       const rect = fixture(id).getBoundingClientRect();
       return native(id) && nativeFrames.some(frame => frame.style === 'regular'
@@ -589,6 +590,8 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   }
   await hover(null);
+  await poll(() => evaluate("getComputedStyle(fixture('conversation')).backgroundColor === 'rgba(0, 0, 0, 0)'"),
+    'The conversation background above the content factory must expose AppKit', chromium);
   const persistent = ['nav', 'tool', 'current', 'update', 'footer', 'thinking', 'preview', 'usage'];
   await poll(() => evaluate(`${JSON.stringify(persistent)}.every(native)`),
     'Selected, expanded or persistent glass did not reach the bridge', chromium);
@@ -673,6 +676,13 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     await poll(() => evaluate(`native('${id}') && transparent(fixture('${id}'))`),
       `Missing native hover for the title slot action ${id}`, chromium);
   }
+  await hover('goal-action');
+  await poll(() => evaluate("native('goal-action') && lit('goal-action')"), 'Native hover must remain visible over a solid background', chromium);
+  await evaluate("fixture('goal-action').setAttribute('aria-expanded', 'true')");
+  await hover(null);
+  await poll(() => evaluate("!native('goal-action') && lit('goal-action')"), 'An open menu must keep its trigger highlighted', chromium);
+  await evaluate("fixture('goal-action').setAttribute('aria-expanded', 'false')");
+  await poll(() => evaluate("!lit('goal-action')"), 'Closing the menu must release the highlight', chromium);
   for (const id of ['disabled-action', 'preset-label']) {
     await hover(id);
     await poll(() => evaluate(`!native('${id}') && !web('${id}') && !native('late-action')`),
@@ -748,10 +758,22 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   // Headless mouse dispatch can move the pointer without updating the CSS hover state.
   await forceHover('#compression', true);
   assert.ok(await evaluate("regularFrame('compression')"), 'Hover must retain Regular compaction');
+  assert.ok(await evaluate(`(async () => {
+    const row = fixture('compression');
+    for (const width of [300, 230, 180, 230, 300]) {
+      row.style.width = width + 'px';
+      await new Promise(requestAnimationFrame);
+      if (!lit('compression')) return false;
+    }
+    row.style.removeProperty('width');
+    return true;
+  })()`), 'A moving sidebar must not clear the compaction edge');
   await evaluate("fixture('compression').disabled = true");
   await poll(() => evaluate("regularFrame('compression')"), 'Unavailable compaction still shows its summary', chromium);
   await evaluate('focus(false)');
   await poll(() => evaluate("!native('current') && web('current')"), 'Blur must restore Web glass in the sidebar', chromium);
+  assert.equal(await evaluate("getComputedStyle(fixture('conversation')).backgroundColor"), 'rgb(40, 35, 51)',
+    'Losing the native wallpaper must restore the original conversation background');
   assert.ok(await evaluate("web('compression') && web('thinking')"), 'Blur must restore Web reading surfaces');
   await forceHover('#compression', false);
   await evaluate('focus(true)');
