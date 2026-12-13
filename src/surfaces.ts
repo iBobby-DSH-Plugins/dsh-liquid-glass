@@ -6,6 +6,15 @@ const chat = '[data-conversation-region="chat"]';
 export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const compactionToggle = `${chat} button[data-compaction-seq]`;
+const processHeader = `${chat} [data-step-process] button[data-process-activity][aria-expanded="true"]`;
+const historyHeaders = `:is(${thinkingHeader}, ${compactionToggle}, ${processHeader})`;
+const composer = `${chat} [data-composer-seat]`;
+const todo = 'section[data-testid="todo-panel"]';
+const goal = '[data-goal-bar] > div';
+const queue = '[data-queue-dock] > div';
+const dockCards = `${composer} :is(${todo}, ${goal}, ${queue})`;
+// The overlay covers messages. During the slide, a native frame would lag the CSS transform.
+const sessionPanel = `${chat} aside[data-session-panel="docked"]:not([data-session-panel-motion])`;
 const turnActions = `${chat} [data-turn-tail] [data-clock="end"]`;
 const turnAction = `${turnActions} > button:not(:disabled, [data-unavailable])`;
 const feedbackAction = `${turnActions} > [data-slot="conversation.chat.assistant-actions"] > button[aria-pressed]:not(:disabled)`;
@@ -16,6 +25,7 @@ function hostClass(name: string) {
   return `:is([class~="${name}"], [class$="_${name}"], [class*="_${name} "], [class^="_${name}_"], [class*=" _${name}_"])`;
 }
 
+const toBottom = `${chat} ${hostClass('toBottomSlot')} > button${hostClass('toBottom')}[aria-label]`;
 const chatTextInteraction = '[data-text-interaction-surface][aria-hidden="false"]';
 const quoteSlot = '[data-slot="conversation.chat.text-interaction"]';
 const quoteAction = `${chat} ${chatTextInteraction} > ${quoteSlot} > button${hostClass('action')}:not(:disabled, [aria-disabled="true"])`;
@@ -56,7 +66,9 @@ const sharedTargets = [
   glassTarget({selector: updateButton, pane: 'sidebar', compact: true}),
   glassTarget({selector: `${sidebarRows}, ${sidebarEntry}, ${sidebarControls}, ${sidebarFooter}, ${sidebarIconButton}`, pane: 'sidebar', compact: true, hover: true}),
   glassTarget({selector: quoteAction, pane: 'chat', material: 'regular', transient: true, nativeOnly: true}),
-  glassTarget({selector: thinkingHeader, pane: 'chat'}),
+  // Keep the composer ahead of long history when Desktop reaches its frame limit.
+  glassTarget({selector: `${dockCards}, ${sessionPanel}`, pane: 'chat', material: 'regular'}),
+  glassTarget({selector: `${historyHeaders}, ${toBottom}`, pane: 'chat', material: 'regular', compact: true}),
   glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, pane: 'chat', compact: true}),
   glassTarget({selector: `${turnAction}, ${feedbackAction}, ${turnUsage}, ${heroControl}, ${forgeHeader}, ${headerAction}, ${otherIconButton}`, pane: 'chat', compact: true, hover: true}),
   glassTarget({selector: addPlugin, pane: 'chat', scope: 'plugins', material: 'regular',
@@ -152,12 +164,41 @@ ${addPluginFace} {
 ${addPluginFace}:active {
   background: color-mix(in srgb, currentColor 15%, transparent) !important;
 }
-${compactionToggle} {
-  background: transparent !important;
+/* Keep the host's sticky positions, hit targets, scrolling and status colours.
+   AppKit is behind Chromium, so the stickies also need to blur DOM text. */
+${composer} :is(${goal}, ${queue})::before {
+  content: none !important;
 }
-${thinkingHeader} {
-  --dsh-glass-reflection: 7%;
-  border-radius: 10px;
+${historyHeaders}, ${toBottom}, ${dockCards}, ${sessionPanel} {
+  --dsh-glass-fill: var(--dsw-alias-bg-layer-1, Canvas);
+  --dsh-glass-opacity: 72%;
+  --dsh-glass-reflection: 24%;
+  --dsh-glass-refraction-finish: blur(8px) !important;
+}
+${historyHeaders} {
+  border-radius: var(--dsw-radius-sm, 8px) !important;
+  padding-inline: 6px !important;
+  box-sizing: border-box;
+}
+${thinkingHeader} > [data-disclosure-row], ${compactionToggle}, ${processHeader},
+${composer} ${todo} button[aria-expanded] > ${hostClass('progress')} {
+  color: var(--dsw-alias-label-primary-dimmed, CanvasText) !important;
+}
+${historyHeaders}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosure-row] {
+  color: var(--dsw-alias-label-primary, CanvasText) !important;
+}
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  @supports (backdrop-filter: blur(1px)) {
+    /* DSH normally fades to a solid background after 36px. Let the native
+       dock show through, while still obscuring messages behind the seat. */
+    ${chat}[data-content-phase="active"] [data-composer-seat]:has(:is(${todo}, ${goal}, ${queue})[data-dsh-native-glass]) {
+      background: linear-gradient(transparent, color-mix(in srgb, var(--dsw-alias-bg-base, Canvas) 48%, transparent) 36px) !important;
+      backdrop-filter: blur(14px);
+    }
+    :is(${thinkingHeader}, ${toBottom})[data-dsh-native-glass] {
+      backdrop-filter: blur(8px) !important;
+    }
+  }
 }
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */

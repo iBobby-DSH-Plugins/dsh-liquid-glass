@@ -90,7 +90,20 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.equal(quote.pane, 'chat');
     assert.equal(quote.hover, undefined);
     const nativeOnly = target => target.scope === 'plugins' || target === quote;
-    assert.ok(targets.slice(0, -1).every(target => target.material === (nativeOnly(target) ? 'regular' : 'clear')));
+    // The installed renderer rejects the entire manifest above either limit.
+    assert.ok(targets.length <= 20 && style.props['data-dsh-native-targets'].length <= 16_384);
+    const readingSurfaces = ['todo-panel', 'data-goal-bar', 'data-queue-dock', 'data-variant="think"',
+      'data-process-activity', 'data-compaction-seq', 'toBottomSlot', 'data-session-panel="docked"'];
+    for (const marker of readingSurfaces) {
+      const matching = targets.filter(({selector}) => selector.includes(marker));
+      assert.equal(matching.length, 1, marker);
+      assert.equal(matching[0].material, 'regular', marker);
+      assert.equal(matching[0].hover, undefined, marker);
+    }
+    for (const target of targets.slice(0, -1)) {
+      const regular = nativeOnly(target) || readingSurfaces.some(marker => target.selector.includes(marker));
+      assert.equal(target.material, regular ? 'regular' : 'clear');
+    }
     const menu = targets.find(({portal}) => portal === 'menu');
     assert.equal(menu?.tint, '--dsw-menu-surface-fill');
     assert.ok(targets.some(target => target.hover && target.pane === 'sidebar'));

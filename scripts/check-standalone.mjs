@@ -568,7 +568,11 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const fixture = id => document.getElementById(id);
     const native = id => fixture(id).hasAttribute('data-dsh-native-glass');
     const web = id => getComputedStyle(fixture(id)).backgroundImage.includes('radial-gradient');
-    const clearCompaction = () => !native('compression') && transparent(fixture('compression'));
+    const regularFrame = id => {
+      const rect = fixture(id).getBoundingClientRect();
+      return native(id) && nativeFrames.some(frame => frame.style === 'regular'
+        && frame.x === rect.x && frame.y === rect.y && frame.w === rect.width && frame.h === rect.height);
+    };
     const pointerHandoffs = [];
     document.addEventListener('pointerover', event => {
       const id = event.target.closest('#idle, #workspace, #action, #usage')?.id;
@@ -592,7 +596,22 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     'A native surface must not also paint a Web background');
   assert.equal(await evaluate("['idle', 'workspace', 'action', 'hero'].some(id => native(id) || web(id))"), false,
     'Idle controls must have neither native nor Web glass');
-  assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must have a clear background and no glass');
+  await poll(() => evaluate("regularFrame('thinking') && regularFrame('compression')"),
+    'Thinking and compaction must use native Regular', chromium);
+  await evaluate(`
+    const dock = fixture('hero').closest('[data-composer-seat]');
+    dock.insertAdjacentHTML('afterbegin',
+      '<section id="todo" data-testid="todo-panel">Todo</section>' +
+      '<div data-goal-bar><div id="goal">Goal</div></div>' +
+      '<div data-queue-dock><div id="queue">Queue</div></div>');
+    const cards = ['todo', 'goal', 'queue'];
+  `);
+  await poll(() => evaluate('cards.every(regularFrame)'), 'Dock cards need separate Regular frames', chromium);
+  assert.equal(await evaluate('getComputedStyle(dock).backdropFilter'), 'blur(14px)');
+  await evaluate("fixture('todo').style.height = '38px'; fixture('goal').innerHTML = '<textarea>Editing</textarea>'");
+  await poll(() => evaluate('cards.every(regularFrame)'), 'Resized dock frames did not follow editing', chromium);
+  await evaluate("fixture('todo').remove(); fixture('goal').parentElement.remove(); fixture('queue').parentElement.remove()");
+  await poll(() => evaluate("getComputedStyle(dock).backdropFilter === 'none'"), 'Dock blur survived removal', chromium);
   await evaluate(`
     const quoteSurface = fixture('quote-surface');
     const openQuote = () => {
@@ -614,8 +633,8 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     getComputedStyle(fixture('quote')).backdropFilter,
     getComputedStyle(quoteSurface, '::before').backgroundColor,
     getComputedStyle(fixture('thinking')).backdropFilter,
-  ]`), ['blur(7px)', 'rgb(44, 44, 46)', 'none'],
-    'Only the native quote capsule must blur and receive the confined backdrop');
+  ]`), ['blur(7px)', 'rgb(44, 44, 46)', 'blur(8px)'],
+    'The quote capsule and sticky reasoning header must obscure underlying text');
   await evaluate('focus(false)');
   await poll(() => evaluate("!native('quote') && getComputedStyle(fixture('quote')).backgroundColor === 'rgb(61, 54, 72)' && !web('quote') && getComputedStyle(fixture('quote')).backdropFilter === 'none' && getComputedStyle(quoteSurface, '::before').content === 'none'"),
     'The selection action must use its original appearance on blur', chromium);
@@ -728,12 +747,12 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover('compression');
   // Headless mouse dispatch can move the pointer without updating the CSS hover state.
   await forceHover('#compression', true);
-  assert.ok(await evaluate('clearCompaction()'), 'Expanded compaction must stay clear on hover');
-  await evaluate("fixture('compression').setAttribute('aria-expanded', 'false')");
-  assert.ok(await evaluate('clearCompaction()'), 'Collapsed compaction must stay clear on hover');
+  assert.ok(await evaluate("regularFrame('compression')"), 'Hover must retain Regular compaction');
+  await evaluate("fixture('compression').disabled = true");
+  await poll(() => evaluate("regularFrame('compression')"), 'Unavailable compaction still shows its summary', chromium);
   await evaluate('focus(false)');
   await poll(() => evaluate("!native('current') && web('current')"), 'Blur must restore Web glass in the sidebar', chromium);
-  assert.ok(await evaluate('clearCompaction()'), 'Compaction must stay clear when the window loses focus');
+  assert.ok(await evaluate("web('compression') && web('thinking')"), 'Blur must restore Web reading surfaces');
   await forceHover('#compression', false);
   await evaluate('focus(true)');
   await hover(null);
@@ -914,6 +933,37 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0});
   await poll(() => evaluate("!document.querySelector('#web-glass-hover').hasAttribute('data-dsh-bubble-lens')"),
     'The hover-only lens was not released', chromium);
+  await evaluate(`(() => {
+    const fixture = document.querySelector('#web-glass-fixture');
+    fixture.style.height = '350px';
+    fixture.innerHTML = '<div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>' +
+      '<div data-step-process><button id="process" data-process-activity="tools" aria-expanded="true">Tools</button></div>' +
+      '<button id="compact" data-compaction-seq="10" disabled>Compacted</button>' +
+      '<div class="chat_toBottomSlot"><button class="chat_toBottom" aria-label="Bottom" id="bottom">Down</button></div>' +
+      '<div data-composer-seat><section id="todo" data-testid="todo-panel">Tasks</section>' +
+      '<div data-goal-bar><div id="goal">Goal</div></div><div data-queue-dock><div id="queue">Queue</div></div></div>' +
+      '<aside id="activity" data-session-panel="docked">Session</aside>' +
+      '<section id="outside" data-testid="todo-panel">Outside composer</section>';
+  })()`);
+  const reading = ['#thinking', '#process', '#compact', '#bottom', '#todo', '#goal', '#queue', '#activity'];
+  await poll(() => evaluate(reading.map(id => lensInstalled(id, 'regular')).join(' && ')),
+    'Reading surfaces must keep Regular even when bubbles use Clear', chromium);
+  assert.ok(await evaluate(`document.querySelectorAll('#web-glass-fixture [data-dsh-bubble-lens]').length === ${reading.length} &&
+    ${JSON.stringify(reading)}.every(id => getComputedStyle(document.querySelector(id)).backdropFilter.includes('blur(8px)'))`),
+    'Regular lenses must blur text passing underneath the header and dock');
+  assert.equal(await evaluate("document.querySelector('#outside').hasAttribute('data-dsh-bubble-lens')"), false);
+  for (const [attribute, value] of [['data-session-panel-motion', 'exit'], ['data-session-panel', 'overlay']]) {
+    await evaluate(`document.querySelector('#activity').setAttribute('${attribute}', '${value}')`);
+    await poll(() => evaluate("!document.querySelector('#activity').hasAttribute('data-dsh-bubble-lens')"),
+      'Moving and overlay panels must release their docked lens', chromium);
+    await evaluate(`document.querySelector('#activity').removeAttribute('data-session-panel-motion');
+      document.querySelector('#activity').setAttribute('data-session-panel', 'docked')`);
+    await poll(() => evaluate(lensInstalled('#activity', 'regular')), 'Docking must restore the lens', chromium);
+  }
+  await evaluate(`document.querySelector('#thinking').closest('[data-expanded]').removeAttribute('data-expanded');
+    document.querySelector('#process').setAttribute('aria-expanded', 'false')`);
+  await poll(() => evaluate("!document.querySelector('#web-glass-fixture :is(#thinking,#process)[data-dsh-bubble-lens]')"),
+    'Collapsed rows must release their lenses', chromium);
   await evaluate("document.querySelector('#web-glass-fixture').remove()");
 }
 
