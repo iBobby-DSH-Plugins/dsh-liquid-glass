@@ -1,3 +1,4 @@
+import { Button, IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import React, {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {ComponentType} from 'react';
 import {WebRefraction} from './web-refraction';
@@ -54,6 +55,8 @@ export function apply(ctx: ClientContext) {
 
   function GlassSettings() {
     const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
+    const [open, setOpen] = useState(false);
+    const materials = [{id: 'clear', label: 'Clear（通透）'}, {id: 'regular', label: 'Regular（标准）'}];
     const [native, setNative] = useState(false);
     useEffect(() => {
       let mounted = true;
@@ -61,19 +64,22 @@ export function apply(ctx: ClientContext) {
       void supportsNative(bridge).then(available => { if (mounted) setNative(available); });
       return () => { mounted = false; };
     }, []);
-    return <section>
-      <h2>Liquid Glass</h2>
-      <label>
-        <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>{' '}
+    return <section style={{display: 'grid', gap: 24, maxWidth: 720, color: 'var(--dsw-alias-label-primary)'}}>
+      <h2 style={{margin: 0, fontSize: 16, lineHeight: '24px', fontWeight: 500}}>Liquid Glass</h2>
+      <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
         启用 Liquid Glass
-      </label>
-      {enabled && <label>
-        用户气泡玻璃{' '}
-        <select value={bubbleMaterial} onChange={event => setBubbleMaterial(event.target.value === 'regular' ? 'regular' : 'clear')}>
-          <option value="clear">Clear（通透）</option>
-          <option value="regular">Regular（标准）</option>
-        </select>
-      </label>}
+        <Switch checked={enabled} label="启用 Liquid Glass" onChange={setEnabled}/>
+      </div>
+      {enabled && <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
+        用户气泡玻璃
+        <Menu open={open} onClose={() => setOpen(false)} portal align="end"
+          items={materials} selectedId={bubbleMaterial}
+          onSelect={id => { setOpen(false); setBubbleMaterial(id === 'regular' ? 'regular' : 'clear'); }}
+          anchor={<Button variant="outline" aria-label="用户气泡玻璃" aria-haspopup="menu"
+            aria-expanded={open} onClick={() => setOpen(!open)}>
+            {materials.find(item => item.id === bubbleMaterial)?.label}<IconChevronDownOutlineRegular />
+          </Button>} />
+      </div>}
       {enabled && !native && <p>当前使用 Web 玻璃。</p>}
     </section>;
   }
@@ -81,7 +87,7 @@ export function apply(ctx: ClientContext) {
   const register = (name: string, id: string, order: number, component: ComponentType, label?: string) =>
     ctx.slots.inject(name, () => ctx.slots.register({name, id, order, label}, component));
   register('shell.overlay', 'dsh-liquid-glass-surfaces', 10, GlassSurfaces);
-  register('settings.section', 'dsh-liquid-glass-settings', 26, GlassSettings, 'Liquid Glass');
+  register('settings.section', 'dsh-liquid-glass-settings', 1060, GlassSettings, 'Liquid Glass');
   ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
     name: 'plugins.detail.actions', id: 'dsh-liquid-glass-repack', order: 0,
   }, RepackAction));

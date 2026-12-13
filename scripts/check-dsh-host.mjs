@@ -29,7 +29,7 @@ if (mode === 'init') {
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
   });
   try {
-    const {entries} = await readPluginInventory(ctx);
+    const {entries} = await readPluginInventory(ctx, (specifier, parentURL) => ctx.get('pluginPackages')?.metaOf(specifier, parentURL));
     const rows = entries.filter(row => row.moduleName === name);
     assert.equal(rows.length, 1, `Host inventory must contain one row for ${name}`);
     assert.equal(rows[0].fiberPhase, 'active', rows[0].diagnostic ?? `Host plugin ${name} did not activate`);
@@ -39,7 +39,10 @@ if (mode === 'init') {
       assert.deepEqual(await ctx.pluginManager.readBundleDetail(name, language), {status: 'found', origin: 'locale', path, markdown});
     }
     console.log('DSH reads the short plugin detail for Chinese, English and the English fallback.');
-    const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`);
+    const entriesForBrowser = [];
+    ctx.emit(ctx.webServer, 'webserver/entry-url', ctx.webServer.getOrigin(), entriesForBrowser);
+    const url = entriesForBrowser.find(entry => entry.open)?.url;
+    assert.ok(url, 'Expected an authenticated Web launch URL');
     const disconnected = once(process, 'disconnect');
     process.send({url});
     await disconnected;

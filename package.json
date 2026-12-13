@@ -37,6 +37,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-plugin-manager",
@@ -47,6 +48,7 @@
   },
   "packageManager": "pnpm@10.28.2",
   "devDependencies": {
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
     "typescript": "5.9.3",
     "tsdown": "0.22.14",
     "@types/node": "22.20.5",

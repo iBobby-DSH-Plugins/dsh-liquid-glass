@@ -13,6 +13,7 @@ function load(storage, react = React, page = {}) {
   runInNewContext(code, {window: {...page, __ModuleLoader__: {load(value) { module = value; }}}, localStorage: storage});
   assert.equal(module.id, '@local/dsh-liquid-glass');
   return module.factory(specifier => {
+    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return {Switch: 'button', Menu: 'menu', Button: 'button', IconChevronDownOutlineRegular: 'svg'};
     assert.equal(specifier, 'react');
     return react;
   });
@@ -65,7 +66,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     }});
     return components;
   }
-  const checkbox = settings => settings().props.children[1].props.children[0];
+  const checkbox = settings => settings().props.children[1].props.children[1];
 
   let components = mount();
   const surfaces = () => components.get('shell.overlay')();
@@ -104,7 +105,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.deepEqual(webTargets, targets.filter(target => !nativeOnly(target))
       .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
     const bubbleSelector = webTargets.at(-1).selector;
-    assert.equal(materialSelect().props.value, bubbleMaterial);
+    assert.equal(materialSelect().props.selectedId, bubbleMaterial);
     const bubbleRule = `:is(${bubbleSelector}):not([data-dsh-native-glass]) {`;
     const bubbleStart = style.props.children.indexOf(bubbleRule);
     assert.ok(bubbleStart >= 0);
@@ -141,11 +142,11 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   }
 
   const regularOpacity = checkEnabled('regular');
-  materialSelect().props.onChange({target: {value: 'clear'}});
+  materialSelect().props.onSelect('clear');
   assert.equal(stored.get('dsh-liquid-glass-material-v1'), 'clear');
   assert.ok(regularOpacity > checkEnabled('clear'));
-  materialSelect().props.onChange({target: {value: 'regular'}});
-  checkbox(settings).props.onChange({target: {checked: false}});
+  materialSelect().props.onSelect('regular');
+  checkbox(settings).props.onChange(false);
   assert.equal(checkbox(settings).props.checked, false);
   assert.equal(surfaces(), null);
   assert.equal(stored.get('dsh-liquid-glass-enabled-v1'), 'false');
@@ -153,7 +154,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   components = mount();
   assert.equal(checkbox(settings).props.checked, false);
   assert.equal(surfaces(), null);
-  checkbox(settings).props.onChange({target: {checked: true}});
+  checkbox(settings).props.onChange(true);
   checkEnabled('regular');
 });
 
