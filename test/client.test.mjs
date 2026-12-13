@@ -115,9 +115,12 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       assert.equal(style.props.children.includes(`:is(${webSelector}):not([data-dsh-native-glass])`), !nativeOnly(target));
     }
     const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
-    assert.deepEqual(webTargets, targets.filter(target => !nativeOnly(target))
+    const guide = webTargets.filter(target => target.selector.includes('[data-sidebar-right-guide]'));
+    assert.deepEqual(guide.map(({material, hover}) => [material, hover]), [['regular', true], ['clear', true]]);
+    const shared = webTargets.filter(target => !guide.includes(target));
+    assert.deepEqual(shared, targets.filter(target => !nativeOnly(target))
       .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
-    const bubbleSelector = webTargets.at(-1).selector;
+    const bubbleSelector = shared.at(-1).selector;
     assert.equal(materialSelect().props.selectedId, bubbleMaterial);
     const bubbleRule = `:is(${bubbleSelector}):not([data-dsh-native-glass]) {`;
     const bubbleStart = style.props.children.indexOf(bubbleRule);

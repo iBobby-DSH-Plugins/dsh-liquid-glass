@@ -523,6 +523,13 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           <button id="disabled-action" disabled>Disabled</button>
           <span id="preset-label">Preset</span>
         </div>
+        <div data-slot="conversation.session.header.utilities" style="display:contents">
+          <button id="panel-toggle" data-session-panel-toggle aria-expanded="false" aria-labelledby="panel-name">
+            <span><svg width="16" height="16"></svg></span><span id="panel-name">Session panel</span>
+            <span aria-hidden="true"><span></span></span>
+          </button>
+          <button id="panel-unavailable" data-session-panel-toggle aria-disabled="true">Unavailable</button>
+        </div>
         <div data-conversation-header-corner>
           <button id="expand-right" data-sidebar-right-expand class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 test_buttonOverride"
             aria-label="Open right sidebar"><svg width="15" height="15"></svg></button>
@@ -549,6 +556,9 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           <div id="quote-surface" data-text-interaction-surface aria-hidden="true" style="position:relative;--dsw-alias-button-floating-fill:#2c2c2e"></div>
           <div data-turn-tail><div data-clock="end">
             <button id="action">Turn action</button>
+            <span data-slot="conversation.chat.assistant-actions"><span data-slot-item>
+              <button id="rating" aria-pressed="false">Like</button>
+            </span></span>
             <div class="test_endInfo"><button id="usage" aria-haspopup="dialog" aria-expanded="true">Usage</button></div>
           </div></div>
         </div>
@@ -558,10 +568,18 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
           </div>
         </div>
       </main></div>
-    </section></div></div><div data-sidebar-right-panel="push" data-dockkit-strip="pane1">
+    </section></div></div><div data-sidebar-right-panel="push"><div data-dockkit-strip="pane1">
+      <div data-dockkit-strip-chrome><button id="dock-fullscreen" data-sidebar-right-mode="fullscreen"
+        class="_iconButton_123xe_534" aria-label="Fullscreen" style="color:rgb(230,220,255)"><svg width="16" height="16"></svg></button></div>
       <button id="dock-icon" class="_iconButton_123xe_534" aria-label="Split pane"><svg width="16" height="16"></svg></button>
       <button id="dock-add" class="_addTab_123xe_458" aria-label="New tab"><svg width="14" height="14"></svg></button>
-    </div></div>`;
+    </div><div data-sidebar-right-guide>
+      <button id="guide-files" data-sidebar-right-guide-entry="files">Files</button>
+      <div id="guide-terminal" data-sidebar-right-guide-entry="terminal">
+        <button id="launch" class="test_main" style="background:rgb(56,51,65)">Launch</button><button id="shell" aria-haspopup="menu" aria-expanded="false">Shell</button>
+      </div>
+      <button id="guide-more" class="test_entry" aria-haspopup="menu">More tools</button>
+    </div></div></div>`;
   await evaluate(`
     document.body.innerHTML = ${JSON.stringify(html)};
     style.dataset.dshNativeTargets = JSON.stringify(rules);
@@ -683,11 +701,25 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await poll(() => evaluate("!native('goal-action') && lit('goal-action')"), 'An open menu must keep its trigger highlighted', chromium);
   await evaluate("fixture('goal-action').setAttribute('aria-expanded', 'false')");
   await poll(() => evaluate("!lit('goal-action')"), 'Closing the menu must release the highlight', chromium);
-  for (const id of ['disabled-action', 'preset-label']) {
+  for (const id of ['disabled-action', 'preset-label', 'panel-unavailable']) {
     await hover(id);
     await poll(() => evaluate(`!native('${id}') && !web('${id}') && !native('late-action')`),
       `Unexpected glass on the title slot item ${id}`, chromium);
   }
+  await hover('rating');
+  await poll(() => evaluate("native('rating') && lit('rating')"), 'Feedback inside a list slot needs glass', chromium);
+  await evaluate("fixture('rating').setAttribute('aria-pressed','true'); fixture('rating').setAttribute('data-active','')");
+  await hover(null);
+  await poll(() => evaluate("native('rating')"), 'Selected rating should retain glass', chromium);
+  await evaluate("fixture('rating').setAttribute('aria-pressed','false'); fixture('rating').removeAttribute('data-active')");
+  await poll(() => evaluate("!native('rating')"), 'Clearing feedback should release glass', chromium);
+  await hover('panel-toggle');
+  await poll(() => evaluate("native('panel-toggle') && lit('panel-toggle')"), 'Missing session panel hover', chromium);
+  await evaluate("fixture('panel-toggle').setAttribute('aria-expanded', 'true')");
+  await hover(null);
+  await poll(() => evaluate("!native('panel-toggle') && lit('panel-toggle')"), 'Open panel must retain its highlight', chromium);
+  await evaluate("fixture('panel-toggle').setAttribute('aria-expanded', 'false')");
+  await poll(() => evaluate("!lit('panel-toggle')"), 'Closed panel must release its highlight', chromium);
   const iconButtons = ['sidebar-icon', 'expand-right', 'views-more', 'header-more'];
   for (const id of iconButtons) {
     await hover(id);
@@ -699,12 +731,30 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     await poll(() => evaluate(`!native('${id}') && !web('${id}') && !native('header-more')`),
       `Unexpected shared glass on ${id}`, chromium);
   }
+  for (const id of ['guide-files', 'guide-more', 'launch']) {
+    await hover(id);
+    const card = id === 'launch' ? 'guide-terminal' : id;
+    await poll(() => evaluate(`web('${card}') && !native('${card}')`), 'Missing guide glass on ' + card, chromium);
+  }
+  assert.ok(await evaluate("transparent(fixture('launch'))"), 'The launch button must not obscure the terminal lens');
+  await hover('shell');
+  await poll(() => evaluate("web('shell') && !web('guide-terminal')"), 'Shell should have a single lens', chromium);
+  await hover('dock-fullscreen');
+  await poll(() => evaluate(`web('dock-fullscreen') && (() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.fillStyle = getComputedStyle(fixture('dock-fullscreen')).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return r > 210 && g > 200 && b > 245 && a >= 30 && a <= 36;
+  })()`), 'Fullscreen must tint the glass centre with its icon colour', chromium);
   for (const id of ['dock-icon', 'dock-add']) {
     await hover(id);
     await poll(() => evaluate(`web('${id}') && !native('${id}')`),
       `Missing Web glass for dock toolbar button ${id}`, chromium);
   }
   await evaluate('focus(false)');
+  await hover('panel-toggle');
+  await poll(() => evaluate("web('panel-toggle') && !native('panel-toggle')"), 'Missing Web session panel hover', chromium);
   await hover('views-more');
   await poll(() => evaluate("web('views-more') && !native('views-more')"),
     'Blur must restore Web hover for the shared icon button', chromium);
@@ -887,6 +937,27 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   })()`;
   await poll(() => evaluate(lensInstalled('[data-slot="sidebar"] button[class$="_newSession"]')),
     'The real sidebar did not install the shared Web lens', chromium);
+  assert.ok(await evaluate(`(() => {
+    const sidebar = document.querySelector('[data-slot="sidebar"]');
+    const start = sidebar.querySelector('button[class$="_newSession"]').getBoundingClientRect();
+    const nav = sidebar.querySelector('nav[class$="_panelList"]').getBoundingClientRect();
+    return start.left === nav.left && start.right === nav.right && start.width > 0;
+  })()`), 'New Session and navigation must share both glass edges');
+  assert.deepEqual(await evaluate(`(() => {
+    const footer = document.createElement('div');
+    footer.dataset.slot = 'sidebar.footer.action';
+    footer.style.cssText = 'display:flex;width:264px';
+    footer.innerHTML = '<div class="usg_layer" style="width:calc(100% + 4px);margin:4px -2px"><button data-usage-stats-badge></button></div>';
+    document.body.append(footer);
+    const layer = footer.firstElementChild;
+    const bounds = () => [layer.getBoundingClientRect().left - footer.getBoundingClientRect().left, layer.offsetWidth];
+    const wide = bounds();
+    layer.classList.add('usg_rail');
+    layer.style.cssText = 'width:36px;margin:0';
+    const rail = bounds();
+    footer.remove();
+    return [wide, rail];
+  })()`), [[0, 264], [0, 36]], 'Usage must follow the footer width only in expanded mode');
 
   await evaluate(`(() => {
     const fixture = document.createElement('div');
