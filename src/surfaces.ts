@@ -5,7 +5,7 @@ import {sidebarStart, sidebarEntry, sidebarControls, sidebarFooter, sidebarListR
 const chat = '[data-conversation-region="chat"]';
 export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
-const compactionToggle = `${chat} button:has([data-compaction-disclosure])`;
+const compactionToggle = `${chat} button[data-compaction-seq]`;
 const turnActions = `${chat} [data-turn-tail] [data-clock="end"]`;
 const turnAction = `${turnActions} > button:not(:disabled, [data-unavailable])`;
 const feedbackAction = `${turnActions} > [data-slot="conversation.chat.assistant-actions"] > button[aria-pressed]:not(:disabled)`;

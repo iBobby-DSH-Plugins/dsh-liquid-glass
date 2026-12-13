@@ -1,4 +1,4 @@
-import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import upstream from './upstream.json' with {type: 'json'};
@@ -30,6 +30,11 @@ function patchFile(path, anchor, replacement) {
 
 // Preserve the active desktop Profile, including during reloads.
 const runtime = 'dsh/node_modules/@deepseek-ai';
+// Bundler hashes vary between Desktop builds. Require one identifiable profile entry.
+const cli = `${runtime}/dsh/lib`;
+const chunks = readdirSync(join(target, cli)).filter(name => /^profile-boot-[A-Za-z0-9_-]+\.js$/.test(name));
+if (chunks.length !== 1) throw new Error('Expected exactly one Desktop profile-boot chunk.');
+const profileBoot = `${cli}/${chunks[0]}`;
 const load = 'const profile = loadProfileDirectory("dsh", projectDir, installAnchor);';
 patchFile(`${runtime}/dsh-desktop-host/lib/index.js`, load,
   `process.env.DSH_LIQUID_GLASS_PROFILE = projectDir;\n\t${load}`);
@@ -53,7 +58,7 @@ if (embedPlugins === 'true') {
   }`);
 }
 const writeRoot = 'if (resolvedProfile !== void 0) writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG);';
-patchFile(`${runtime}/dsh/lib/profile-boot-QhDEDXsF.js`, writeRoot,
+patchFile(profileBoot, writeRoot,
   'if (resolvedProfile !== void 0 && (process.env.DSH_LIQUID_GLASS_PROFILE !== profile.dir || ' +
   '!existsSync(join(profile.dir, PROFILE_ROOT_FILENAME)))) writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG);');
 

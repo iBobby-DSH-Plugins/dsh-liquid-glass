@@ -8,7 +8,7 @@ import {downloadOfficialDmg, probeOfficialDmg} from '../scripts/official-dmg.mjs
 
 const officialUrl = 'https://download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg';
 const etag = '"379317bbde2188b7135f5d7ff2926b46"';
-const version = '0.2.2-rc.5';
+const version = '0.3.0-rc.1';
 const fixture = Buffer.from('example disk image');
 
 function dmgHeaders(overrides = {}) {
@@ -61,7 +61,7 @@ test('rejects errors, unexpected content, and incomplete or ambiguous metadata',
   await assert.rejects(probe({}, 404), /HTTP 404/);
   await assert.rejects(probe({'Content-Type': 'text/html'}), /disk image/);
   await assert.rejects(probe({'Content-Encoding': 'gzip'}), /unencoded/);
-  await assert.rejects(probe({'Content-Disposition': 'attachment; filename="../deepseek-harness-0.2.2-rc.5-mac-arm64.dmg"'}), /DMG filename/);
+  await assert.rejects(probe({'Content-Disposition': 'attachment; filename="../deepseek-harness-0.3.0-rc.1-mac-arm64.dmg"'}), /DMG filename/);
   await assert.rejects(probe({ETag: `W/${etag}`}), /strong ETag/);
   await assert.rejects(probe({ETag: `${etag}, "other"`}), /strong ETag/);
   await assert.rejects(probe({'Content-Length': '0'}), /Content-Length/);

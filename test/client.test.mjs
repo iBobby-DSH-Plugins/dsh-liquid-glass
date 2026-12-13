@@ -75,6 +75,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     assert.ok(checkbox(settings).props.checked);
     const [style, refraction] = surfaces().props.children;
     assert.equal(style.type, 'style');
+    assert.match(style.props.children, /button\[data-compaction-seq\]/);
     assert.equal(style.props['data-dsh-liquid-glass'], '');
     const targets = JSON.parse(style.props['data-dsh-native-targets']);
     assert.deepEqual(targets[0], {

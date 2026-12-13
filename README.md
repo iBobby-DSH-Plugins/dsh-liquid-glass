@@ -2,10 +2,11 @@
 
 DeepSeek Harness 的外观插件。玻璃表面使用 DSH 当前配色，可与提供壁纸和装饰的主题一起使用。
 
-已验证版本为 DSH `0.2.2-rc.5`，对应源码 `9c2670d3bce5275e0d1610272958121af87787bb`。
+## 兼容性
 
-- 独立插件在 macOS 27.0.1（Apple Silicon）使用官方 Desktop 随附的 CLI，从实际 `.tgz` 离线安装到隔离的 `desktop` Profile。DSH Host 报告插件正在运行，Web Client 在 Chrome 中渲染了玻璃效果。另在官方 Desktop 窗口实测了设置里的关闭和重新开启。
-- 原生内嵌测试版在同一平台验证过内嵌插件加载、原生玻璃及单实例行为。
+已验证：DSH 0.3.0-rc.1（源码与自动化检查）；尚未完成 Desktop 实测。
+
+已在 macOS 上用官方安装包完成不内嵌插件的原生版本打包、签名检查和桥接作用域检查。原生材质显示和实际窗口交互仍需验证。
 
 ## 安装独立插件
 
@@ -30,6 +31,6 @@ pnpm build:runtime
 pnpm check
 ```
 
-`pnpm check:dist` 会在临时目录重建并比较所有运行文件、检查实际 `.tgz`，然后使用隔离的 Profile 验证安装、Host 加载和 Web Client 渲染。`pnpm check` 一并运行类型检查和单元测试。这两个命令需要 macOS、官方 DSH Desktop `0.2.2-rc.5`、Chrome 和本地回环连接。可用 `DSH_GLASS_STOCK_APP` 指定官方 `.app`，用 `DSH_GLASS_CHROME` 指定 Chrome 可执行文件。也可以单独执行 `pnpm typecheck` 和 `pnpm test`。
+`pnpm check:dist` 会在临时目录重建并比较所有运行文件、检查实际 `.tgz`，然后使用隔离的 Profile 验证安装、Host 加载和 Web Client 渲染。`pnpm check` 一并运行类型检查和单元测试。这两个命令需要 macOS、官方 DSH Desktop `0.3.0-rc.1`、Chrome 和本地回环连接。可用 `DSH_GLASS_STOCK_APP` 指定官方 `.app`，用 `DSH_GLASS_CHROME` 指定 Chrome 可执行文件。也可以单独执行 `pnpm typecheck` 和 `pnpm test`。
 
 原生玻璃版可以在本机从官方 DMG 打包。也可以在官方 App 的「插件 → Liquid Glass」详情页发起重打包。所需依赖和手动重启步骤见源码仓库的 `docs/desktop-pilot.md`。

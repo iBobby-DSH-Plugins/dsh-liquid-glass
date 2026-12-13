@@ -51,3 +51,61 @@ test('does not follow a symbolic staging directory when identifying completed wo
   await cleanCompletedRepack({app, profile});
   assert.ok(await readFile(join(other, '.ready.json')));
 });
+
+test('preload exposes native controls only in the primary application frame', async () => {
+  const {runInNewContext} = await import('node:vm');
+  const source = await readFile(new URL('../desktop/bridge.cjs', import.meta.url), 'utf8');
+  for (const [isMainFrame, url, allowed] of [
+    [true, 'dsh-app://app/', true],
+    [false, 'dsh-app://app/', false],
+    [true, 'dsh-app://shell/', false],
+    [true, 'https://app/', false],
+  ]) {
+    const exposed = new Map();
+    runInNewContext(source, {
+      process: {isMainFrame}, location: new URL(url),
+      require(name) {
+        assert.equal(name, 'electron');
+        return {
+          contextBridge: {exposeInMainWorld: (key, value) => exposed.set(key, value)},
+          ipcRenderer: {invoke: channel => channel},
+        };
+      },
+    });
+    assert.equal(exposed.has('dshGlassPilot'), allowed);
+    if (allowed) assert.equal(exposed.get('dshGlassPilot').available(), 'dsh-glass-pilot:available');
+  }
+});
+
+test('pilot locates the unique hashed profile entry and leaves standalone plugins external', async t => {
+  const {execFileSync} = await import('node:child_process');
+  const {fileURLToPath} = await import('node:url');
+  const script = fileURLToPath(new URL('../desktop/patch-pilot.mjs', import.meta.url));
+  const root = await mkdtemp(join(tmpdir(), 'dsh-profile-patch-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const runtime = join(root, 'dsh/node_modules/@deepseek-ai');
+  const cli = join(runtime, 'dsh/lib');
+  const host = join(runtime, 'dsh-desktop-host/lib');
+  for (const dir of [cli, host, join(root, 'lib')]) await mkdir(dir, {recursive: true});
+  const version = JSON.parse(await readFile(new URL('../desktop/upstream.json', import.meta.url))).version;
+  await writeFile(join(root, 'package.json'), JSON.stringify({version}));
+  await writeFile(join(root, 'lib/main.js'), [
+    'async function main() {',
+    'if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === "1") app.setAsDefaultProtocolClient("dsh");',
+    'if (!enteredWorkspace && needsWelcome({applicationVersion: app.getVersion(),})) {}',
+    '}',
+  ].join('\n'));
+  await writeFile(join(root, 'lib/preload-app.cjs'), '');
+  await writeFile(join(host, 'index.js'), 'const profile = loadProfileDirectory("dsh", projectDir, installAnchor);');
+  const entry = join(cli, 'profile-boot-differentHash.js');
+  const extra = join(cli, 'profile-boot-ambiguous.js');
+  await writeFile(entry, 'if (resolvedProfile !== void 0) writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG);');
+  await writeFile(extra, '');
+  const patch = () => execFileSync(process.execPath, [script, root, 'false'], {stdio: 'pipe'});
+  assert.throws(patch, /exactly one Desktop profile-boot chunk/);
+  await rm(extra);
+  patch();
+  assert.match(await readFile(entry, 'utf8'), /!existsSync\(join\(profile.dir, PROFILE_ROOT_FILENAME\)\)/);
+  assert.match(await readFile(join(root, 'lib/preload-app.cjs'), 'utf8'), /dshGlassPilot/);
+  assert.equal(JSON.parse(await readFile(join(root, 'package.json'))).main, 'pilot/desktop.mjs');
+});

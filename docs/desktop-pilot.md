@@ -31,7 +31,7 @@ export DSH_NODE_HEADERS="$(node -p 'require("node:path").resolve(process.execPat
 test -f "$DSH_NODE_HEADERS/node_api.h"
 ```
 
-运行下列命令，在 `dist/` 的新目录里生成并打开 DMG。脚本默认下载 `desktop/upstream.json` 固定的官方版本（当前为 `0.2.2-rc.5`），验签后使用仓库中已构建的 `lib/` 和本机编译的原生模块。
+运行下列命令，在 `dist/` 的新目录里生成并打开 DMG。脚本默认下载 `desktop/upstream.json` 固定的官方版本（当前为 `0.3.0-rc.1`），验签后使用仓库中已构建的 `lib/` 和本机编译的原生模块。
 
 ```sh
 build_dir="$(mktemp -d "$PWD/dist/local.XXXXXX")"

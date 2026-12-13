@@ -544,7 +544,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
       <main data-conversation-region="chat" data-content-phase="active">
         <div id="chat-history">
           <div data-variant="think" data-expanded><div data-open><div id="thinking" data-disclosure-header>Thinking</div></div></div>
-          <button id="compression" aria-expanded="true"><span data-compaction-disclosure>Compaction</span></button>
+          <button id="compression" data-compaction-seq="8"><span data-compaction-icon="open">Compaction</span></button>
           <div class="test_titleGroup"><span id="preview" class="test_previewBadge">Preview</span></div>
           <div id="quote-surface" data-text-interaction-surface aria-hidden="true" style="position:relative;--dsw-alias-button-floating-fill:#2c2c2e"></div>
           <div data-turn-tail><div data-clock="end">
