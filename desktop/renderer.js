@@ -12,10 +12,6 @@
   const pinnedPluginBody = `[data-plugin-body][${pinnedPluginListAttribute}]`;
   const pinnedPluginBar = `${pinnedPluginBody} > [data-plugin-bar][data-natural]`;
   const menuBackingAttribute = 'data-dsh-native-menu-backing';
-  const webWallpaperAttributes = {
-    sidebar: 'data-dsh-web-sidebar-wallpaper',
-    chat: 'data-dsh-web-chat-wallpaper',
-  };
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const shellSelector = '[class$="_frame"]:has(> [class$="_sidebarCol"], > [class$="_centerCol"])';
   const inlineMenu = '[data-composer-overlay] [data-trigger-menu][data-menu-material]';
@@ -32,7 +28,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-covered', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeTabsAttribute,
-    'data-dsh-lens-layer', menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, ...Object.values(webWallpaperAttributes),
+    'data-dsh-lens-layer', menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute,
   ]);
   let targetSource = null;
   let targets = [];
@@ -50,14 +46,6 @@
     body [data-dsh-native-covered] { clip-path: inset(50%) !important; }
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
-    body [class$="_frame"] > [${webWallpaperAttributes.sidebar}]:not([data-dsh-native-wallpaper]) {
-      background: var(--dsh-web-sidebar-wallpaper) left top / 100% 100% no-repeat transparent !important;
-    }
-    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper]) {
-      background: var(--dsh-web-chat-wallpaper) center / cover no-repeat border-box !important;
-    }
-    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper])::before,
-    [${webWallpaperAttributes.chat}]:not([data-dsh-native-wallpaper])::after,
     [data-dsh-native-wallpaper="chat"]::before,
     [data-dsh-native-wallpaper="plugins"]:not([data-scrolled])::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
@@ -112,8 +100,6 @@
   document.head.append(style);
 
   let enabled = false;
-  let focused = false;
-  let focusVersion = 0;
   let presentationVersion = 0;
   let nativePresentationVersion = -1;
   let waitingForWebPaint = false;
@@ -126,7 +112,6 @@
   let marked = [];
   let installedPanes = new Map();
   const wallpaperCache = new Map();
-  const webWallpapers = new Map();
   const ids = new WeakMap();
   const observed = new Set();
   const chatWindows = new Map();
@@ -192,7 +177,7 @@
   }
 
   function shouldUseNative() {
-    return enabled && targets.length > 0 && focused && !accessibility.matches && document.visibilityState === 'visible';
+    return enabled && targets.length > 0 && !accessibility.matches && document.visibilityState === 'visible';
   }
 
   function afterPaint() {
@@ -210,7 +195,6 @@
     clearPluginTabs();
 
     const needsHandoff = decorated.size > 0 || marked.length > 0 || waitingForWebPaint;
-    syncWebWallpapers();
     synchronizeDecoration(new Set());
     // Reveal the prepared wallpapers in Chromium in the same paint as Web glass.
     // Keep the native backing until Chromium has had a chance to draw both.
@@ -229,21 +213,17 @@
     });
   }
 
-  function focusChanged(value) {
-    ++focusVersion;
-    focused = value;
-    // A failed IPC transaction restores Web paint. Retry on the next focus
-    // boundary instead of spinning or disabling this window permanently.
-    if (focused && !enabled) {
-      void bridge.available().then(available => {
-        if (available && focused && !enabled) {
-          enabled = true;
-          presentationChanged();
-        }
-      }).catch(() => {});
+  // Focus never revokes a working bridge. Retry only after a failure.
+  async function connectBridge() {
+    if (enabled) return;
+    try {
+      if (!await bridge.available() || enabled) return;
+      enabled = true;
+      syncPluginListInset();
+      presentationChanged();
+    } catch {
+      // Keep Web paint until a later activation can reach the bridge.
     }
-    pointerPosition = undefined;
-    presentationChanged();
   }
 
   function schedule() {
@@ -530,8 +510,7 @@
       dark: document.body.hasAttribute('data-ds-dark-theme'),
       style: material,
       ...(pane === 'sidebar' && material === 'clear' && !tint &&
-        css.getPropertyValue('--dsh-glass-clear-highlight-mix').trim() !== '0%' ? {sidebarHandoff: true} : {}),
-      ...(pane === 'chat' && material === 'regular' && element.matches('[data-message-bubble], [data-question-reply] > div > div') ? {chatHandoff: true} : {}),
+        css.getPropertyValue('--dsh-glass-clear-highlight-mix').trim() !== '0%' ? {sidebarGroup: true} : {}),
       ...(rgba ? {tint: rgba} : {}),
     };
   }
@@ -852,7 +831,7 @@
   function describePanes(roots) {
     const specs = [];
     const marks = [];
-    function add(id, element, fill, image = '', tint = '', filter = '', handoff = null) {
+    function add(id, element, fill, image = '', tint = '', filter = '') {
       if (!element) return;
       const bounds = element.getBoundingClientRect();
       const x = Math.max(0, bounds.left), y = Math.max(0, bounds.top);
@@ -863,8 +842,8 @@
       // when a sidebar changes width, without encoding a new PNG per frame.
       const pixelWidth = image ? Math.max(1, Math.round(id === 'chat' ? innerWidth : w * scale)) : 1;
       const pixelHeight = image ? Math.max(1, Math.round(h * scale)) : 1;
-      const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter, handoff]);
-      specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter, handoff});
+      const key = JSON.stringify([pixelWidth, pixelHeight, fill, image, tint, filter]);
+      specs.push({id, x, y, w, h, key, pixelWidth, pixelHeight, fill, image, tint, filter});
       return true;
     }
     const chat = roots.get('chat');
@@ -885,12 +864,7 @@
         const before = getComputedStyle(chat, '::before');
         const after = getComputedStyle(chat, '::after');
         const image = before.display === 'none' ? '' : wallpaperUrl(before.backgroundImage);
-        const css = getComputedStyle(chat);
-        const fill = css.getPropertyValue('--dsh-glass-chat-handoff-fill').trim();
-        const filter = css.getPropertyValue('--dsh-glass-chat-handoff-filter').trim();
-        const opacity = parseFloat(css.getPropertyValue('--dsh-glass-chat-handoff-opacity')) / 100;
-        const handoff = image && fill && filter && opacity > 0 && opacity <= 1 ? {fill, filter, opacity} : null;
-        add('chat', chat, base, image, after.display === 'none' ? '' : after.backgroundColor, before.filter, handoff);
+        add('chat', chat, base, image, after.display === 'none' ? '' : after.backgroundColor, before.filter);
         marks.push([chat, 'data-dsh-native-wallpaper', 'chat']);
       }
     }
@@ -898,14 +872,8 @@
     if (sidebar) {
       const css = getComputedStyle(sidebar);
       const picture = wallpaperUrl(css.getPropertyValue('--dsh-glass-sidebar-picture'));
-      const filter = css.getPropertyValue('--dsh-glass-sidebar-filter').trim();
-      const opacity = parseFloat(css.getPropertyValue('--dsh-glass-sidebar-opacity')) / 100;
-      const highlight = css.getPropertyValue('--dsh-glass-sidebar-highlight').trim();
-      const base = css.getPropertyValue('--dsh-glass-fill').trim() || css.getPropertyValue('--dsw-alias-bg-layer-1').trim() || 'Canvas';
-      const handoff = picture && filter && highlight && opacity > 0 && opacity <= 1
-        ? {filter, opacity, fill: `color-mix(in srgb, white ${highlight}, ${base})`} : null;
       const visible = add('sidebar', sidebar, css.getPropertyValue('--dsw-specific-sidebar-fill').trim(), picture,
-        css.getPropertyValue('--dsh-glass-sidebar-scrim').trim(), '', handoff);
+        css.getPropertyValue('--dsh-glass-sidebar-scrim').trim());
       if (visible) marks.push([sidebar, 'data-dsh-native-wallpaper', 'sidebar']);
     }
     // Ordinary surfaces borrow a flat backing from their own layout branch.
@@ -937,35 +905,6 @@
 
   function paneSignature(specs) {
     return JSON.stringify(specs.map(({id,x,y,w,h,key}) => [id,x,y,w,h,key]));
-  }
-
-  function syncWebWallpapers() {
-    const roots = enabled && targets.length && !accessibility.matches &&
-      (wallpaperCache.get('sidebar')?.image || wallpaperCache.get('chat')?.image) ? findPanes(true) : new Map();
-    for (const [id, attribute] of Object.entries(webWallpaperAttributes)) {
-      const element = roots.get(id);
-      const prepared = wallpaperCache.get(id);
-      const spec = element && prepared?.image ? describePanes(new Map([[id, element]]), false).specs
-        .find(pane => pane.id === id) : null;
-      const image = spec && spec.key === installedPanes.get(id)?.key && spec.key === prepared.key
-        ? prepared.image : null;
-      const active = webWallpapers.get(id);
-      const property = `--dsh-web-${id}-wallpaper`;
-      if (active?.element === element && active?.image === image) continue;
-      if (active) {
-        active.element.removeAttribute(attribute);
-        active.element.style.removeProperty(property);
-        webWallpapers.delete(id);
-      }
-      if (!image) continue;
-      element.style.setProperty(property, `url("${image.src}")`);
-      element.setAttribute(attribute, '');
-      webWallpapers.set(id, {element, image});
-    }
-  }
-
-  function releaseWallpaper(entry) {
-    if (entry?.image) URL.revokeObjectURL(entry.image.src);
   }
 
   async function paint(spec) {
@@ -1001,35 +940,7 @@
     const blob = await new Promise(resolve => canvas.toBlob(resolve));
     if (!blob) throw new Error('Could not prepare wallpaper');
     const png = new Uint8Array(await blob.arrayBuffer());
-    let image;
-    if (Object.hasOwn(webWallpaperAttributes, spec.id) && spec.image) {
-      const url = URL.createObjectURL(blob);
-      try {
-        const preview = new Image();
-        preview.src = url;
-        await preview.decode();
-        image = preview;
-      } catch {
-        URL.revokeObjectURL(url);
-      }
-    }
-    let handoffPng;
-    if (spec.handoff) {
-      const tinted = document.createElement('canvas');
-      tinted.width = canvas.width;
-      tinted.height = canvas.height;
-      const tone = tinted.getContext('2d', {alpha:false});
-      tone.filter = spec.handoff.filter;
-      tone.drawImage(canvas, 0, 0);
-      tone.filter = 'none';
-      tone.globalAlpha = spec.handoff.opacity;
-      tone.fillStyle = spec.handoff.fill;
-      tone.fillRect(0, 0, tinted.width, tinted.height);
-      const prepared = await new Promise(resolve => tinted.toBlob(resolve));
-      if (prepared) handoffPng = new Uint8Array(await prepared.arrayBuffer());
-    }
-    releaseWallpaper(cached);
-    const entry = {key:spec.key, png, image, handoffPng};
+    const entry = {key:spec.key, png};
     wallpaperCache.set(spec.id, entry);
     return entry;
   }
@@ -1039,7 +950,6 @@
     watchResolution();
     if (!enabled || waitingForWebPaint) return;
     const allowNative = shouldUseNative();
-    if (!allowNative && webWallpapers.size) syncWebWallpapers();
     if (pending) { dirty = true; return; }
     if (!targets.length && !installedPanes.size && !observed.size && !wallpaperCache.size && !chatWindows.size) return;
     const roots = findPanes(allowNative);
@@ -1193,27 +1103,11 @@
         if (installedWithoutPanes) bridge.updateGeometry([], []);
         installedWithoutPanes = false;
         synchronizeDecoration(new Set());
-        if (installedPanes.size && !allowNative && mode === 'web' && !accessibility.matches) {
-          // Chromium owns the visible wallpaper on blur. Leave the AppKit images
-          // attached underneath so refocus doesn't expose an unpresented underlay.
-          const panes = [];
-          for (const [id, {x, y, w, h, hasWallpaper}] of installedPanes) {
-            const width = Math.min(w, innerWidth - x), height = Math.min(h, innerHeight - y);
-            // The stock sidebar is translucent and needs to reveal the window vibrancy.
-            if (!id.startsWith('surface-') && width > 0 && height > 0 && (id !== 'sidebar' || hasWallpaper)) {
-              panes.push({id, x, y, w: width, h: height});
-            } else {
-              installedPanes.delete(id);
-            }
-          }
-          const response = bridge.updateGeometry([], panes);
-          if (!response.ok) throw new Error(response.error);
-        } else if (installedPanes.size) {
+        if (installedPanes.size) {
           await bridge.show([], []);
           installedPanes.clear();
         }
         if (mode === 'off') {
-          for (const entry of wallpaperCache.values()) releaseWallpaper(entry);
           wallpaperCache.clear();
         }
         if (version === presentationVersion) previous = signature;
@@ -1221,7 +1115,7 @@
         return;
       }
       const reuse = specs.every(({id,key,solid}) => solid || installedPanes.get(id)?.key === key);
-      const nextPanes = new Map(specs.map(({id,x,y,w,h,key,image}) => [id,{x,y,w,h,key,hasWallpaper:Boolean(image)}]));
+      const nextPanes = new Map(specs.map(({id,key}) => [id,{key}]));
       const geometry = specs.map(({id,x,y,w,h,solid,radius}) => ({id,x,y,w,h,...(solid ? {solid,radius} : {})}));
       let shown;
       if (reuse) {
@@ -1232,8 +1126,8 @@
         const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => {
           if (colors.solid) return {id,x,y,w,h,solid:colors.solid,radius:colors.radius};
           if (installedPanes.get(id)?.key === key) return {id,x,y,w,h};
-          const {png, handoffPng} = await paint({id,key,...colors});
-          return {id,x,y,w,h,png,handoffPng};
+          const {png} = await paint({id,key,...colors});
+          return {id,x,y,w,h,png};
         }));
         if (version !== presentationVersion) {
           dirty = true;
@@ -1259,8 +1153,7 @@
       installedPanes = nextPanes;
       installedWithoutPanes = !specs.length;
       // IPC confirms that AppKit updated the views, before the compositor
-      // presents them. Keep Web glass through the first update after focus
-      // returns, even when the installed wallpaper can be reused.
+      // presents them. Keep Web paint until the new backing is ready.
       const switchingToNative = shown.length > 0 && version !== nativePresentationVersion;
       if (switchingToNative || menus.some(({element}) => !decorated.has(element)) || marks.some(([element, attribute]) =>
         !marked.some(([node, name]) => node === element && name === attribute))) {
@@ -1317,7 +1210,6 @@
       installedPanes.clear();
       installedWithoutPanes = false;
       clearPluginTabs();
-      syncWebWallpapers();
       synchronizeDecoration(new Set());
       markPanes([]);
       await afterPaint();
@@ -1342,19 +1234,14 @@
     return menus.some(menu => overlapsMenu(rect, menu.rect));
   }
 
-  bridge.onFocusChanged(focusChanged);
+  window.addEventListener('focus', connectBridge);
+  window.addEventListener('blur', () => { pointerPosition = undefined; });
   bridge.onPluginTabSelected?.((key, index) => {
     if (nativeTabs?.key !== key || !nativeTabs.element.isConnected || !shouldUseNative()) return;
     const button = nativeTabs.element.querySelectorAll(':scope > button[role="tab"]').item(index);
     if (button && !button.matches(':disabled, [aria-disabled="true"]')) button.click();
   });
-  const initialFocusVersion = focusVersion;
-  void Promise.all([bridge.available(), bridge.focused()]).then(([available, initialFocus]) => {
-    enabled = available;
-    if (focusVersion === initialFocusVersion) focused = initialFocus;
-    syncPluginListInset();
-    schedule();
-  }).catch(() => {});
+  void connectBridge();
   accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);

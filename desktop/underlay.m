@@ -3,19 +3,45 @@
 #import <objc/runtime.h>
 #include <node_api.h>
 
-@interface PilotHandoffView : NSView
-@property CAGradientLayer *highlight;
-@property CAGradientLayer *bottomHighlight;
+// Keep the requested material independent of AppKit's current presentation.
+// Geometry updates while inactive must not replace the foreground preference.
+@interface PilotGlassView : NSGlassEffectView
+@property(nonatomic) NSGlassEffectViewStyle requestedStyle;
 @end
 
-@implementation PilotHandoffView
-- (BOOL)isFlipped { return YES; }
+@implementation PilotGlassView
+- (void)refreshMaterial {
+    NSGlassEffectViewStyle style = self.window.isKeyWindow ? self.requestedStyle : NSGlassEffectViewStyleRegular;
+    if (self.style == style) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.style = style;
+    [CATransaction commit];
+}
+- (void)setRequestedStyle:(NSGlassEffectViewStyle)style {
+    _requestedStyle = style;
+    [self refreshMaterial];
+}
+- (void)windowKeyChanged:(NSNotification *)notification {
+    [self refreshMaterial];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSString *name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
+        if (self.window) [center removeObserver:self name:name object:self.window];
+        if (window) [center addObserver:self selector:@selector(windowKeyChanged:) name:name object:window];
+    }
+    [super viewWillMoveToWindow:window];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window) [self refreshMaterial];
+}
 @end
 
 @interface PilotClipView : NSView
 @property NSInteger glassLevel;
 @property NSView *backing;
-@property PilotHandoffView *handoff;
 @end
 
 @implementation PilotClipView
@@ -32,50 +58,13 @@
 @interface PilotUnderlay : NSView
 @property NSGlassEffectContainerView *sidebarGlass;
 @property NSMutableDictionary<NSString *, NSView *> *images;
-@property NSMutableDictionary<NSString *, NSView *> *regions;
+@property NSMutableDictionary<NSString *, PilotGlassView *> *regions;
 @property NSMutableDictionary<NSString *, PilotClipView *> *clips;
-@property NSMutableDictionary<NSString *, id> *handoffImages;
-@property BOOL applicationResigning;
-- (void)syncHandoff;
 @end
 
 @implementation PilotUnderlay
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
-- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
-    NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
-    for (NSNotificationName name in @[NSWindowDidResignKeyNotification, NSWindowDidBecomeKeyNotification]) {
-        if (self.window) [notifications removeObserver:self name:name object:self.window];
-        if (newWindow) [notifications addObserver:self selector:@selector(keyWindowChanged:) name:name object:newWindow];
-    }
-    for (NSNotificationName name in @[NSApplicationWillResignActiveNotification, NSApplicationDidBecomeActiveNotification]) {
-        if (self.window) [notifications removeObserver:self name:name object:NSApp];
-        if (newWindow) [notifications addObserver:self selector:@selector(appActivationChanged:) name:name object:NSApp];
-    }
-    [super viewWillMoveToWindow:newWindow];
-}
-- (void)appActivationChanged:(NSNotification *)notification {
-    self.applicationResigning = [notification.name isEqualToString:NSApplicationWillResignActiveNotification];
-    [self syncHandoff];
-}
-- (void)keyWindowChanged:(NSNotification *)notification {
-    [self syncHandoff];
-}
-- (void)syncHandoff {
-    // AppKit changes the glass appearance on resign-key, before Electron can paint.
-    // Swap to the prepared wallpaper in the same native transaction.
-    if (!self.handoffImages.count) return;
-    BOOL showHandoff = self.window && (self.applicationResigning || !self.window.isKeyWindow);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    for (NSString *key in self.clips) {
-        PilotHandoffView *handoff = self.clips[key].handoff;
-        if (!handoff) continue;
-        float opacity = showHandoff ? 1 : 0;
-        if (handoff.layer.opacity != opacity) handoff.layer.opacity = opacity;
-    }
-    [CATransaction commit];
-}
 @end
 
 static char association;
@@ -130,76 +119,6 @@ static NSImage *DecodeImage(napi_env env, napi_value images, uint32_t index) {
     return [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
 }
 
-static CAGradientLayer *ChatRim(BOOL bottom) {
-    CAGradientLayer *rim = [CAGradientLayer layer];
-    rim.startPoint = CGPointMake(0.5, bottom ? 1 : 0);
-    rim.endPoint = CGPointMake(0.5, bottom ? 0 : 1);
-    rim.colors = @[
-        (__bridge id)[NSColor colorWithWhite:1 alpha:bottom ? .34 : .28].CGColor,
-        (__bridge id)[NSColor colorWithWhite:1 alpha:bottom ? .24 : .19].CGColor,
-        (__bridge id)[NSColor colorWithWhite:1 alpha:bottom ? .09 : .075].CGColor,
-        (__bridge id)[NSColor colorWithWhite:1 alpha:.018].CGColor,
-        (__bridge id)[NSColor colorWithWhite:1 alpha:0].CGColor,
-    ];
-    rim.locations = @[@0, @(.5 / 6), @(1.0 / 6), @(2.1 / 6), @1];
-    return rim;
-}
-
-static void UpdateHandoff(PilotClipView *clip, NSView *glass, id contents, NSRect pane, CGFloat radius, BOOL chat) {
-    if (!contents) {
-        [clip.handoff removeFromSuperview];
-        clip.handoff = nil;
-        return;
-    }
-    PilotHandoffView *handoff = clip.handoff;
-    if (!handoff) {
-        handoff = [[PilotHandoffView alloc] initWithFrame:glass.frame];
-        handoff.layer = [CALayer layer];
-        handoff.wantsLayer = YES;
-        handoff.layer.masksToBounds = YES;
-        handoff.layer.borderWidth = 1;
-        handoff.layer.borderColor = [NSColor colorWithWhite:1 alpha:chat ? .04 : .18].CGColor;
-        handoff.layer.opacity = 0;
-        CAGradientLayer *highlight = chat ? ChatRim(NO) : [CAGradientLayer layer];
-        if (chat) {
-            handoff.bottomHighlight = ChatRim(YES);
-            [handoff.layer addSublayer:handoff.bottomHighlight];
-        } else {
-            highlight.startPoint = CGPointMake(0.5, 0);
-            highlight.endPoint = CGPointMake(0.5, 1);
-            highlight.colors = @[
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0.55].CGColor,
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0.28].CGColor,
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0.15].CGColor,
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0.07].CGColor,
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0.03].CGColor,
-                (__bridge id)[NSColor colorWithWhite:1 alpha:0].CGColor,
-            ];
-            highlight.locations = @[@0, @(0.5 / 6), @(1.0 / 6), @(2.1 / 6), @(4.0 / 6), @1];
-        }
-        [handoff.layer addSublayer:highlight];
-        handoff.highlight = highlight;
-        [clip addSubview:handoff positioned:NSWindowAbove relativeTo:glass];
-        clip.handoff = handoff;
-    }
-    if (!NSEqualRects(handoff.frame, glass.frame)) handoff.frame = glass.frame;
-    handoff.layer.cornerRadius = radius;
-    CGFloat edgeHeight = chat ? 4.5 : 6;
-    handoff.highlight.frame = CGRectMake(0, 0, NSWidth(handoff.bounds), edgeHeight);
-    handoff.bottomHighlight.frame = CGRectMake(0, NSHeight(handoff.bounds) - edgeHeight, NSWidth(handoff.bounds), edgeHeight);
-    if (chat) {
-        // Match the centered aspect-fill crop used by the chat wallpaper.
-        CGImageRef image = (__bridge CGImageRef)contents;
-        CGFloat width = CGImageGetWidth(image), height = CGImageGetHeight(image);
-        CGFloat scale = MAX(NSWidth(pane) / width, NSHeight(pane) / height);
-        pane = NSMakeRect(NSMidX(pane) - width * scale / 2, NSMidY(pane) - height * scale / 2, width * scale, height * scale);
-    }
-    NSRect rect = NSOffsetRect(glass.frame, NSMinX(clip.frame) - NSMinX(pane), NSMinY(clip.frame) - NSMinY(pane));
-    handoff.layer.contentsRect = CGRectMake(NSMinX(rect) / NSWidth(pane), NSMinY(rect) / NSHeight(pane),
-        NSWidth(rect) / NSWidth(pane), NSHeight(rect) / NSHeight(pane));
-    if (handoff.layer.contents != contents) handoff.layer.contents = contents;
-}
-
 @interface PilotTabButton : NSButton
 @end
 
@@ -210,7 +129,7 @@ static void UpdateHandoff(PilotClipView *clip, NSView *glass, id contents, NSRec
 @interface PilotSegmentedControl : NSView
 @property napi_threadsafe_function selection;
 @property NSView *track;
-@property NSGlassEffectView *capsule;
+@property PilotGlassView *capsule;
 @property PilotTabButton *selectedButton;
 @property NSArray<PilotTabButton *> *buttons;
 - (void)updateTabs:(NSDictionary *)config;
@@ -222,8 +141,8 @@ static void UpdateHandoff(PilotClipView *clip, NSView *glass, id contents, NSRec
     if (self) {
         _track = [[NSView alloc] initWithFrame:NSZeroRect];
         _track.wantsLayer = YES;
-        _capsule = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
-        _capsule.style = NSGlassEffectViewStyleClear;
+        _capsule = [[PilotGlassView alloc] initWithFrame:NSZeroRect];
+        _capsule.requestedStyle = NSGlassEffectViewStyleClear;
         if (@available(macOS 27.0, *)) _capsule.effectIsInteractive = YES;
         _selectedButton = [self makeButtonWithTag:-1];
         _capsule.contentView = _selectedButton;
@@ -395,7 +314,6 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         if (!layer) {
             layer = [[PilotUnderlay alloc] initWithFrame:root.bounds];
             layer.images = [NSMutableDictionary dictionary];
-            layer.handoffImages = [NSMutableDictionary dictionary];
             layer.regions = [NSMutableDictionary dictionary];
             layer.clips = [NSMutableDictionary dictionary];
             objc_setAssociatedObject(root, &association, layer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -461,13 +379,6 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 if (chatWallpaper) imageView.layer.contents = (__bridge id)[decoded CGImageForProposedRect:NULL context:nil hints:nil];
                 else ((NSImageView *)imageView).image = decoded;
             }
-            id handoffIndex = pane[@"handoffIndex"];
-            if (handoffIndex == NSNull.null) {
-                [layer.handoffImages removeObjectForKey:key];
-            } else if (handoffIndex) {
-                NSImage *handoff = DecodeImage(env, args[2], [handoffIndex unsignedIntValue]);
-                layer.handoffImages[key] = (__bridge id)[handoff CGImageForProposedRect:NULL context:nil hints:nil];
-            }
             if (chatWallpaper ? !imageView.layer.contents : !((NSImageView *)imageView).image) {
                 [CATransaction commit];
                 return JsBoolean(env, NO);
@@ -496,7 +407,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             glassFrame.origin.x -= clipFrame.origin.x;
             glassFrame.origin.y -= clipFrame.origin.y;
             PilotClipView *clip = layer.clips[key];
-            NSGlassEffectView *glass = (NSGlassEffectView *)layer.regions[key];
+            PilotGlassView *glass = layer.regions[key];
             NSGlassEffectViewStyle style = [item[@"style"] isEqualToString:@"regular"]
                 ? NSGlassEffectViewStyleRegular
                 : NSGlassEffectViewStyleClear;
@@ -504,13 +415,16 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 clip = [[PilotClipView alloc] initWithFrame:clipFrame];
                 clip.clipsToBounds = YES;
                 clip.glassLevel = [item[@"level"] integerValue];
-                glass = [[NSGlassEffectView alloc] initWithFrame:glassFrame];
-                glass.style = style;
+                glass = [[PilotGlassView alloc] initWithFrame:glassFrame];
+                glass.requestedStyle = style;
                 [clip addSubview:glass];
                 layer.clips[key] = clip;
                 layer.regions[key] = glass;
             }
-            BOOL grouped = [item[@"level"] integerValue] == 0 && [item[@"handoffPane"] isEqualToString:@"sidebar"];
+            // AppKit composites grouped glass outside the individual clip view.
+            // Keep the full lens geometry but let the scrollport clip partial rows.
+            BOOL grouped = [item[@"level"] integerValue] == 0 &&
+                [item[@"sidebarGroup"] boolValue] && NSContainsRect(clipFrame, Frame(item));
             NSView *group = grouped ? layer.sidebarGlass.contentView : layer;
             if (clip.superview != group || clip.glassLevel != [item[@"level"] integerValue]) {
                 clip.glassLevel = [item[@"level"] integerValue];
@@ -525,7 +439,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 if (above) [group addSubview:clip positioned:NSWindowBelow relativeTo:above];
                 else [group addSubview:clip];
             }
-            if (glass.style != style) glass.style = style;
+            if (glass.requestedStyle != style) glass.requestedStyle = style;
             NSArray<NSNumber *> *rgba = item[@"tint"];
             NSColor *tint = rgba ? [NSColor colorWithSRGBRed:rgba[0].doubleValue / 255
                                                       green:rgba[1].doubleValue / 255
@@ -555,12 +469,6 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 [clip.backing removeFromSuperview];
                 clip.backing = nil;
             }
-            NSString *handoffPane = item[@"handoffPane"];
-            id handoff = handoffPane && [keptImages containsObject:handoffPane] ? layer.handoffImages[handoffPane] : nil;
-            if (clip.handoff || handoff) {
-                NSRect paneFrame = handoff ? layer.images[handoffPane].frame : NSZeroRect;
-                UpdateHandoff(clip, glass, handoff, paneFrame, radius, [handoffPane isEqualToString:@"chat"]);
-            }
             [keptRegions addObject:key];
         }
         for (NSString *key in layer.regions.allKeys) {
@@ -573,9 +481,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             if ([keptImages containsObject:key]) continue;
             [layer.images[key] removeFromSuperview];
             [layer.images removeObjectForKey:key];
-            [layer.handoffImages removeObjectForKey:key];
         }
-        [layer syncHandoff];
         [CATransaction commit];
         return JsBoolean(env, YES);
     }

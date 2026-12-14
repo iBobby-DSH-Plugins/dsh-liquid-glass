@@ -114,25 +114,19 @@ const sharedTargets = [
     material: 'regular', lift: 'tool'}),
 ];
 
-// Use the same dark tone with or without the Desktop wallpaper cache.
+// Calibrate dark Web bubbles when Chromium owns the background.
 function chatWallpaperBubbleCss(material: Material) {
   const [highlight, brightness, saturation] = material === 'clear'
     ? ['28%', '1.44', '.90']
     : ['15%', '1.55', '1.04'];
   const fill = `color-mix(in srgb, var(--dsh-glass-fill, var(--dsw-alias-bg-layer-1, Canvas)), var(--dsh-glass-light, white) ${highlight})`;
   const filter = `brightness(${brightness}) saturate(${saturation})`;
-  const handoff = material === 'regular' ? `
-:where(body[data-ds-dark-theme]) [data-conversation-region="chat"] {
-  --dsh-glass-chat-handoff-fill: ${fill};
-  --dsh-glass-chat-handoff-filter: ${filter};
-  --dsh-glass-chat-handoff-opacity: 46%;
-}` : '';
-  return `${handoff}
+  return `
 :where(body[data-ds-dark-theme]) ${chat}:not([data-dsh-native-wallpaper]) ${bubbleFace}:not([data-dsh-native-glass]) {
-  --dsh-glass-surface-fill: var(--dsh-glass-chat-handoff-fill, ${fill});
-  --dsh-glass-backdrop-tone: var(--dsh-glass-chat-handoff-filter, ${filter});
+  --dsh-glass-surface-fill: ${fill};
+  --dsh-glass-backdrop-tone: ${filter};
   --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);${material === 'regular' ? `
-  --dsh-glass-base-opacity: var(--dsh-glass-chat-handoff-opacity);
+  --dsh-glass-base-opacity: 46%;
   --dsh-glass-edge-strength: .67;
   --dsh-glass-edge-width: .82;` : ''}
 }`;
@@ -322,6 +316,11 @@ ${thinkingHeader}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosu
         inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent) !important;
     }
   }
+}
+/* The host fades the fill over 200ms. Swap it in the same paint as the
+   lens so switching renderers cannot expose an empty or double-tinted button. */
+${sidebarStart} {
+  transition-property: none !important;
 }
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */

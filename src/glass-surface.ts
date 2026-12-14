@@ -25,7 +25,7 @@ const darkSidebarEdge = {
   bottom: [0.64, 0.33, 0.15, 0.07, 0.03, 0],
 };
 
-// The Desktop bridge uses these values to prepare its bitmap before focus changes.
+// Match the Web sidebar to the native Clear material.
 export const sidebarToneCss = `
 body[data-ds-dark-theme] {
   --dsh-glass-sidebar-filter: brightness(1.095) saturate(1.11);

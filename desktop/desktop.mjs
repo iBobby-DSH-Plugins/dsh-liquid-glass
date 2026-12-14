@@ -61,7 +61,7 @@ ipcMain.on('dsh-glass-pilot:plugin-tabs', (event, tabs) => {
   let window;
   try {
     window = trustedWindow(event);
-    if (tabs === null || !window.isFocused() || !addon?.setPluginTabs) {
+    if (tabs === null || !addon?.setPluginTabs) {
       clearPluginTabs(window);
       return;
     }
@@ -100,7 +100,6 @@ ipcMain.on('dsh-glass-pilot:plugin-tabs', (event, tabs) => {
 });
 
 ipcMain.handle('dsh-glass-pilot:available', (event) => Boolean(trustedWindow(event) && addon));
-ipcMain.handle('dsh-glass-pilot:focused', (event) => trustedWindow(event).isFocused());
 function update(event, requested, requestedPanes, geometryOnly = false) {
   const window = trustedWindow(event);
   if (!addon) return [];
@@ -121,7 +120,6 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     return {x:x*zoom, y:y*zoom, w:w*zoom, h:h*zoom};
   }
   const images = [];
-  const handoffs = [];
   const paneIds = new Set();
   const panes = requestedPanes.map(item => {
     if (typeof item.id !== 'string' || paneIds.has(item.id) ||
@@ -133,7 +131,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
       const {solid, radius} = item;
       if (!Array.isArray(solid) || solid.length !== 4 || solid[3] !== 255 ||
           solid.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255) ||
-          !Number.isFinite(radius) || radius < 0 || item.png != null || item.handoffPng != null) {
+          !Number.isFinite(radius) || radius < 0 || item.png != null) {
         throw new Error('Invalid surface background');
       }
       images.push(null);
@@ -141,17 +139,9 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     }
     const png = item.png;
     if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
-    const handoff = item.handoffPng;
-    if (handoff != null && (item.id === 'center' || png == null ||
-        !(handoff instanceof Uint8Array) || handoff.byteLength > 16_000_000)) {
-      throw new Error('Invalid backdrop handoff image');
-    }
-    const handoffIndex = handoff == null ? null : requestedPanes.length + handoffs.length;
-    if (handoff != null) handoffs.push(Buffer.from(handoff));
     images.push(png == null ? null : Buffer.from(png));
-    return {id:item.id, ...geometry(item), ...(item.id !== 'center' && png != null ? {handoffIndex} : {})};
+    return {id:item.id, ...geometry(item)};
   });
-  images.push(...handoffs);
   const ids = new Set();
   const regions = requested.map(item => {
     const frame = geometry(item, false);
@@ -165,8 +155,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     ids.add(item.id);
     return {id:item.id, ...frame, clip, style:item.style, level, dark:item.dark === true,
       ...(tint ? {tint} : {}), ...(backing ? {backing} : {}),
-      ...(item.sidebarHandoff === true && item.style === 'clear' && !tint ? {handoffPane: 'sidebar'} : {}),
-      ...(item.chatHandoff === true && item.style === 'regular' && !tint ? {handoffPane: 'chat'} : {}),
+      ...(item.sidebarGroup === true && item.style === 'clear' && !tint ? {sidebarGroup: true} : {}),
       radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};
   });
   active.add(window);
@@ -187,16 +176,6 @@ ipcMain.on('dsh-glass-pilot:geometry', (event, regions, panes) => {
 
 app.on('browser-window-created', (_event, window) => {
   const contents = window.webContents;
-  const publishFocus = (focused) => {
-    if (!contents.isDestroyed() && isPrimary(contents.getURL())) {
-      contents.send('dsh-glass-pilot:focus-changed', focused);
-    }
-  };
-  window.on('focus', () => publishFocus(true));
-  window.on('blur', () => {
-    publishFocus(false);
-    clearPluginTabs(window);
-  });
   contents.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) {
       clearPluginTabs(window);
