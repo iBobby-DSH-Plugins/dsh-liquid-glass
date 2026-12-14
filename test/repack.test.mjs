@@ -77,7 +77,7 @@ test('preload exposes native controls only in the primary application frame', as
   }
 });
 
-test('pilot locates the unique hashed profile entry and leaves standalone plugins external', async t => {
+for (const embed of [false, true]) test(`pilot preserves profile migration with embedded plugins = ${embed}`, async t => {
   const {execFileSync} = await import('node:child_process');
   const {fileURLToPath} = await import('node:url');
   const script = fileURLToPath(new URL('../desktop/patch-pilot.mjs', import.meta.url));
@@ -86,7 +86,13 @@ test('pilot locates the unique hashed profile entry and leaves standalone plugin
   const runtime = join(root, 'dsh/node_modules/@deepseek-ai');
   const cli = join(runtime, 'dsh/lib');
   const host = join(runtime, 'dsh-desktop-host/lib');
-  for (const dir of [cli, host, join(root, 'lib')]) await mkdir(dir, {recursive: true});
+  const boot = join(runtime, 'dsh-app-boot/lib');
+  const glass = join(root, 'dsh/node_modules/@local/dsh-liquid-glass');
+  for (const dir of [cli, host, boot, glass, join(root, 'lib')]) await mkdir(dir, {recursive: true});
+  await writeFile(join(runtime, 'dsh/package.json'), '{"dependencies":{}}');
+  await writeFile(join(glass, 'package.json'), '{"version":"0.1.0"}');
+  const selection = 'dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir)))';
+  await writeFile(join(boot, 'index.js'), `const bundles = ${selection}.dsh?.profile?.bundles ?? [];`);
   const version = JSON.parse(await readFile(new URL('../desktop/upstream.json', import.meta.url))).version;
   await writeFile(join(root, 'package.json'), JSON.stringify({version}));
   await writeFile(join(root, 'lib/main.js'), [
@@ -101,10 +107,13 @@ test('pilot locates the unique hashed profile entry and leaves standalone plugin
   const extra = join(cli, 'profile-boot-ambiguous.js');
   await writeFile(entry, 'if (resolvedProfile !== void 0) writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG);');
   await writeFile(extra, '');
-  const patch = () => execFileSync(process.execPath, [script, root, 'false'], {stdio: 'pipe'});
+  const patch = () => execFileSync(process.execPath, [script, root, String(embed)], {stdio: 'pipe'});
   assert.throws(patch, /exactly one Desktop profile-boot chunk/);
   await rm(extra);
   patch();
+  const code = await readFile(join(boot, 'index.js'), 'utf8');
+  assert.ok(code.includes(selection));
+  assert.equal(code.includes('@local/dsh-liquid-glass'), embed);
   assert.match(await readFile(entry, 'utf8'), /!existsSync\(join\(profile.dir, PROFILE_ROOT_FILENAME\)\)/);
   assert.match(await readFile(join(root, 'lib/preload-app.cjs'), 'utf8'), /dshGlassPilot/);
   assert.equal(JSON.parse(await readFile(join(root, 'package.json'))).main, 'pilot/desktop.mjs');

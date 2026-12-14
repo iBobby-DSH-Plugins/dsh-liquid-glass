@@ -51,7 +51,7 @@ if (embedPlugins === 'true') {
   if (!embedded.includes('@local/dsh-liquid-glass')) throw new Error('The embedded Liquid Glass bundle is missing.');
   writeFileSync(installManifestPath, JSON.stringify(installManifest, null, 2) + '\n');
 
-  const bundles = 'const bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir)).dsh?.profile?.bundles ?? [];';
+  const bundles = 'const bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];';
   patchFile(`${runtime}/dsh-app-boot/lib/index.js`, bundles, `let ${bundles.slice(6)}
   if (process.env.DSH_LIQUID_GLASS_PROFILE === dir) {
     bundles = [...new Set([...bundles, ...${JSON.stringify(embedded)}])];

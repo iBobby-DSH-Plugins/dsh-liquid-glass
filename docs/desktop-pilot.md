@@ -31,7 +31,7 @@ export DSH_NODE_HEADERS="$(node -p 'require("node:path").resolve(process.execPat
 test -f "$DSH_NODE_HEADERS/node_api.h"
 ```
 
-运行下列命令，在 `dist/` 的新目录里生成并打开 DMG。脚本默认下载 `desktop/upstream.json` 固定的官方版本（当前为 `0.3.0-rc.1`），验签后使用仓库中已构建的 `lib/` 和本机编译的原生模块。
+运行下列命令，在 `dist/` 的新目录里生成并打开 DMG。脚本默认下载 `desktop/upstream.json` 固定的官方版本（当前为 `0.3.0-rc.2`），验签后使用仓库中已构建的 `lib/` 和本机编译的原生模块。
 
 ```sh
 build_dir="$(mktemp -d "$PWD/dist/local.XXXXXX")"
@@ -137,6 +137,16 @@ open "$DEV_APP"
 ## 侧栏动画与长会话
 
 DSH 的窗口网格在展开、收起和拖拽时持续改变列宽。桥接跟随宿主的实际几何位置，保留可见的原生玻璃。独立控件的淡入、位移和遮挡仍按实际可见性检查。左栏可批处理的玻璃放在 `NSGlassEffectContainerView` 中，间距为零。菜单和正文浮层保留各自的裁剪及层级。
+
+完整可见的侧栏行可以加入玻璃容器。部分可见时，玻璃切回外层并由滚动区域裁切。切换父视图前调用 `removeFromSuperview`，让 AppKit 解除原容器的成员关系，避免行被移除后原容器仍尝试布局。可在有图形会话的 Mac 上运行以下回归测试，覆盖跨容器切换、移除及下一轮布局。先按上文设置 `DSH_NODE_HEADERS`。
+
+```sh
+test_dir="$(mktemp -d)"
+xcrun clang -fobjc-arc -O2 -undefined dynamic_lookup -mmacosx-version-min=26.0 \
+  -framework AppKit -framework QuartzCore -framework CoreImage \
+  -I"$DSH_NODE_HEADERS" test/sidebar-glass.m -o "$test_dir/sidebar-glass" &&
+  "$test_dir/sidebar-glass"
+```
 
 Web 折射在列宽变化期间复用位移图，按控件的当前像素尺寸更新 SVG，结束时再校准边缘。背景仍参与实时采样。离可视区较远的历史消息按首次离开时测得的高度占位，浏览器可以跳过其内部排版。回到附近时移除占位，交还宿主排版。
 

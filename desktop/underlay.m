@@ -438,6 +438,9 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             NSView *group = grouped ? layer.sidebarGlass.contentView : layer;
             if (clip.superview != group || clip.glassLevel != [item[@"level"] integerValue]) {
                 clip.glassLevel = [item[@"level"] integerValue];
+                // Detach before crossing the glass container boundary. Otherwise
+                // AppKit can lay out a former member after it leaves the window.
+                if (clip.superview && clip.superview != group) [clip removeFromSuperview];
                 // Keep menu surfaces above switch tracks and hovered rows.
                 PilotClipView *above = nil;
                 for (NSView *sibling in group.subviews) {
