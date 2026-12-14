@@ -140,8 +140,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       const css = getComputedStyle(element);
       return css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none';
     };
-    let nativePanes = [], nativeFrames = [], rejectFirst = false, solids = [];
+    let nativePanes = [], nativeFrames = [], rejectId, solids = [];
     const sidebarUploads = [];
+    const coverUploads = [];
+    let coverBlur;
     const chatUploads = [];
     const chatWidths = [];
     let paintTurn = 0;
@@ -166,8 +168,10 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       show: async (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
         solids = panes.filter(pane => pane.solid);
+        coverBlur = panes.find(pane => pane.id.startsWith('cover-'))?.blur;
         nativeFrames = frames;
         for (const pane of panes) {
+          if (pane.id.startsWith('cover-') && pane.png) coverUploads.push(pane.png.byteLength);
           if (pane.id === 'sidebar' && pane.png) sidebarUploads.push(pane.png.byteLength);
           if (pane.id === 'chat' && pane.png) {
             chatUploads.push(pane.png);
@@ -180,12 +184,13 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
       updateGeometry: (frames, panes) => {
         nativePanes = panes.map(pane => pane.id);
         solids = panes.filter(pane => pane.solid);
+        coverBlur = panes.find(pane => pane.id.startsWith('cover-'))?.blur;
         nativeFrames = frames;
         const chatPane = panes.find(pane => pane.id === 'chat');
         if (chatPane) chatWidths.push(chatPane.w);
         calls.push(panes.length ? 'geometry' : 'clear');
         handoffs.push([frames.length ? 'install' : 'remove', paintTurn]);
-        return {ok:true, ids:frames.slice(rejectFirst ? 1 : 0).map(f => f.id)};
+        return {ok:true, ids:frames.filter(f => f.id !== rejectId).map(f => f.id)};
       }
     };
   `);
@@ -641,9 +646,10 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     const lit = id => getComputedStyle(fixture(id)).boxShadow.includes('64px');
     const plainHistory = () => ['activity-summary', 'compression'].every(id =>
       !native(id) && !web(id) && !lit(id) && getComputedStyle(fixture(id)).backdropFilter === 'none');
-    const regularFrame = id => {
+    const regularFrame = id => materialFrame(id, 'regular');
+    const materialFrame = (id, material) => {
       const rect = fixture(id).getBoundingClientRect();
-      return native(id) && nativeFrames.some(frame => frame.style === 'regular'
+      return native(id) && nativeFrames.some(frame => frame.style === material
         && frame.x === rect.x && frame.y === rect.y && frame.w === rect.width && frame.h === rect.height);
     };
     const pointerHandoffs = [];
@@ -825,27 +831,56 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await poll(() => evaluate("!native('ordinary') && web('ordinary')"), 'Animation must return paint to Chromium', chromium);
   await evaluate("fixture('plain-pane').removeAttribute('data-animating')");
   await poll(() => evaluate("native('ordinary')"), 'Geometry must recover after animation', chromium);
+  await hover(null);
+  await evaluate(`
+    const guide = fixture('guide-files').closest('[data-sidebar-right-guide]');
+    const guideCards = ['guide-files', 'guide-terminal', 'guide-more'];
+    const clearCards = () => guideCards.every(id => materialFrame(id, 'clear') && !web(id));
+    guide.style.setProperty('--dsh-glass-cover-image', 'url("' + wallpaper.toDataURL() + '")');
+    guide.style.setProperty('--dsh-glass-cover-opacity', '0.42');
+    guide.style.setProperty('--dsh-glass-cover-blur', '3px');
+  `);
+  await poll(() => evaluate("clearCards() && guide.dataset.dshNativeWallpaper === 'cover' && nativePanes.some(id => id.startsWith('cover-'))"),
+    'The guide must sample its wallpaper with permanent Clear lenses', chromium);
+  assert.ok(await evaluate('!guideCards.some(lit)'), 'Resting cards must not be highlighted');
+  assert.equal(await evaluate('coverBlur'), 3);
+  await evaluate(`
+    const lastWidth = guide.getBoundingClientRect().width;
+    const coverCount = coverUploads.length;
+    guide.style.setProperty('--dsh-glass-cover-blur', '0px');
+  `);
+  await poll(() => evaluate('coverBlur === 0 && coverUploads.length === coverCount'),
+    'A blur-only change must reach AppKit without reuploading the cover', chromium);
+  await evaluate(`
+    guide.style.width = (lastWidth - 6) + 'px';
+  `);
+  await poll(() => evaluate("clearCards() && coverCount > 0 && nativePanes.some(id => id.startsWith('cover-')) && guide.getBoundingClientRect().width < lastWidth"),
+    'The cover must remain installed during resize', chromium);
   for (const id of ['guide-files', 'guide-more', 'launch']) {
     await hover(id);
     const card = id === 'launch' ? 'guide-terminal' : id;
     await poll(() => evaluate(`native('${card}') && !web('${card}') && lit('${card}')`), 'Missing guide glass on ' + card, chromium);
   }
   assert.ok(await evaluate("transparent(fixture('launch'))"), 'The launch button must not obscure the terminal lens');
-  await evaluate("rejectFirst = true");
+  assert.ok(await evaluate('coverUploads.length === coverCount'), 'Resizing and hovering should reuse the wallpaper');
+  await evaluate(`
+    const fileRect = fixture('guide-files').getBoundingClientRect();
+    rejectId = nativeFrames.find(f => f.x === fileRect.x && f.y === fileRect.y).id;
+    fixture('guide-files').style.width = (fileRect.width + 1) + 'px';
+  `);
   await hover('guide-files');
   await poll(() => evaluate("!native('guide-files') && web('guide-files') && native('current')"), 'A rejected lens alone must fall back', chromium);
-  await evaluate("rejectFirst = false");
+  await evaluate("rejectId = undefined");
   await hover('shell');
-  await poll(() => evaluate("native('shell') && !native('guide-terminal') && !web('guide-terminal') && !lit('guide-terminal')"), 'Shell should have a single lens', chromium);
-  assert.ok(await evaluate("solids.some(pane => pane.radius === 12 && pane.solid.join() === '66,56,87,255') && transparent(fixture('guide-terminal'))"),
-    'The menu lens needs its own rounded parent colour beneath it');
+  await poll(() => evaluate("materialFrame('shell', 'clear') && clearCards() && !lit('guide-terminal')"),
+    'The shell picker must keep the card and highlight the arrow independently', chromium);
   await evaluate("fixture('shell').setAttribute('aria-expanded', 'true')");
   await hover('launch');
   await poll(() => evaluate("native('guide-terminal') && transparent(fixture('launch')) && !native('shell')"),
     'An expanded shell picker must allow hover on the launch area', chromium);
   await hover('shell');
-  await poll(() => evaluate("native('shell') && !native('guide-terminal') && !web('guide-terminal') && !lit('guide-terminal')"),
-    'Returning to the open picker must release the parent lens', chromium);
+  await poll(() => evaluate("materialFrame('shell', 'clear') && clearCards() && !lit('guide-terminal')"),
+    'Returning to the open picker must preserve the parent lens', chromium);
   await evaluate("fixture('shell').setAttribute('aria-expanded', 'false')");
   await hover('launch');
   assert.ok(await evaluate("native('guide-terminal') && !native('shell')"),
@@ -863,12 +898,12 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     backingPicker.style.setProperty('--dsh-menu-anchor','--picker');
     document.body.append(picker,backingPicker);
   `);
-  await poll(() => evaluate("picker.hasAttribute('data-dsh-native-glass') && regularFrame('guide-terminal')"),
-    'A partially covered guide card must stay Regular behind the open picker', chromium);
+  await poll(() => evaluate("picker.hasAttribute('data-dsh-native-glass') && clearCards()"),
+    'A partially covered guide card must stay Clear behind the open picker', chromium);
   for (const id of ['guide-files','launch','guide-files','launch']) {
     await hover(id);
-    assert.ok(await evaluate(`native('${id === 'launch' ? 'guide-terminal' : 'guide-files'}') &&
-      !native('${id === 'launch' ? 'guide-files' : 'guide-terminal'}')`), 'Guide hover must move in the input turn');
+    assert.ok(await evaluate(`clearCards() && lit('${id === 'launch' ? 'guide-terminal' : 'guide-files'}') &&
+      !lit('${id === 'launch' ? 'guide-files' : 'guide-terminal'}')`), 'Only the highlight should move between guide cards');
   }
   await evaluate('picker.remove(); backingPicker.remove()');
   await hover('dock-fullscreen');
@@ -880,7 +915,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   }
   await evaluate('setVisible(false)');
   await hover('guide-files');
-  await poll(() => evaluate("web('guide-files') && !native('guide-files') && lit('guide-files')"), 'Guide must fall back when hidden', chromium);
+  await poll(() => evaluate("guideCards.every(id => web(id) && !native(id)) && !guide.hasAttribute('data-dsh-native-wallpaper')"), 'Guide must fall back when hidden', chromium);
   await hover('dock-fullscreen');
   await poll(() => evaluate(`web('dock-fullscreen') && (() => {
     const ctx = document.createElement('canvas').getContext('2d');

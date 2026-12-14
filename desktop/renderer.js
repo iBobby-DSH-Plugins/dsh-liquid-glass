@@ -47,6 +47,7 @@
     body [data-dsh-native-fill] { background-color: transparent !important; }
     body [class$="_frame"] > [data-dsh-native-wallpaper="sidebar"] { background: transparent !important; }
     [data-dsh-native-wallpaper="chat"]::before,
+    [data-dsh-native-wallpaper="cover"]::before,
     [data-dsh-native-wallpaper="plugins"]:not([data-scrolled])::before,
     [data-dsh-native-wallpaper="chat"]::after { opacity: 0 !important; }
     [data-plugin-panel]:has(> ${pinnedPluginBody}) { position: relative; }
@@ -713,6 +714,7 @@
 
   const surfaceColors = new WeakMap();
   const surfaceIds = new WeakMap();
+  const coverIds = new WeakMap();
   let surfaceCount = 0;
 
   // Backdrop adapters for wallpaper, sticky content and portals are separate
@@ -724,11 +726,14 @@
     const shell = element.closest(shellSelector);
     if (!shell) return;
     const fills = [];
+    let coverRoot;
     let branch;
     for (let node = start; node && node !== shell; node = node.parentElement) {
       const css = getComputedStyle(node);
       if (css.display === 'contents') continue;
       branch = node;
+      // The property inherits. Its outermost owner defines the cover viewport.
+      if (css.getPropertyValue('--dsh-glass-cover-image').trim()) coverRoot = node;
       // Opaque images, filters and overlapping floating layers cannot be
       // moved behind the WebContents without changing pixels outside the lens.
       if (css.backgroundImage !== 'none' || css.backdropFilter !== 'none' ||
@@ -777,12 +782,17 @@
     }
     // Paint from the outermost backing to the innermost. A nested button
     // can sit on a rounded card with a different fill from the column.
-    if (roots.size + [...backdrops.keys()].filter(node => !roots.has(surfaceIds.get(node))).length > 12) return;
+    const extraCover = coverRoot && !roots.has(coverIds.get(coverRoot)) ? 1 : 0;
+    if (roots.size + extraCover + [...backdrops.keys()].filter(node => !roots.has(surfaceIds.get(node))).length > 12) return;
     for (const node of [branch, ...fills.slice().reverse()]) {
       if (!backdrops.has(node)) continue;
       if (!surfaceIds.has(node)) surfaceIds.set(node, 'surface-' + ++surfaceCount);
       surfaceColors.set(node, backdrops.get(node));
       roots.set(surfaceIds.get(node), node);
+    }
+    if (coverRoot) {
+      if (!coverIds.has(coverRoot)) coverIds.set(coverRoot, 'cover-' + ++surfaceCount);
+      roots.set(coverIds.get(coverRoot), coverRoot);
     }
     return {pane: surfaceIds.get(branch), fills, covered};
   }
@@ -888,6 +898,21 @@
       const radius = parseFloat(getComputedStyle(root).borderTopLeftRadius) || 0;
       specs.push({id, x, y, w, h, solid, radius, key: JSON.stringify([solid, radius])});
     }
+    // A theme can opt a centred ::before wallpaper into native sampling.
+    // Upload once at source resolution. Resizing only changes the layer frame.
+    for (const [id, root] of roots) {
+      if (!id.startsWith('cover-')) continue;
+      const css = getComputedStyle(root);
+      const image = wallpaperUrl(css.getPropertyValue('--dsh-glass-cover-image'));
+      const fill = css.getPropertyValue('--dsw-alias-bg-base').trim();
+      const opacity = Number(css.getPropertyValue('--dsh-glass-cover-opacity').trim() || 1);
+      const blur = Math.max(0, Math.min(40, parseFloat(css.getPropertyValue('--dsh-glass-cover-blur')) || 0));
+      const {x, y, width: w, height: h} = root.getBoundingClientRect();
+      if (!image || !fill || !(opacity > 0 && opacity <= 1) || w < 1 || h < 1 ||
+          x < -1 || y < -1 || x + w > innerWidth + 1 || y + h > innerHeight + 1) continue;
+      specs.push({id, x, y, w, h, image, fill, opacity, blur, key: JSON.stringify([image, fill, opacity])});
+      marks.push([root, 'data-dsh-native-wallpaper', 'cover']);
+    }
     return {specs, marks};
   }
 
@@ -904,7 +929,7 @@
   }
 
   function paneSignature(specs) {
-    return JSON.stringify(specs.map(({id,x,y,w,h,key}) => [id,x,y,w,h,key]));
+    return JSON.stringify(specs.map(({id,x,y,w,h,key,blur}) => [id,x,y,w,h,key,blur]));
   }
 
   async function paint(spec) {
@@ -917,12 +942,16 @@
       await source.decode();
     }
     const canvas = document.createElement('canvas');
-    canvas.height = spec.pixelHeight;
+    // Bound custom covers before encoding them for the 16 MB native IPC limit.
+    const fit = spec.id.startsWith('cover-')
+      ? Math.min(1, 8192 / Math.max(source.naturalWidth, source.naturalHeight),
+          Math.sqrt(3_500_000 / (source.naturalWidth * source.naturalHeight))) : 1;
+    canvas.height = spec.pixelHeight ?? Math.max(1, Math.floor(source.naturalHeight * fit));
     // At this height only the middle of a wide source can ever be visible.
     // Keep all of its height so AppKit can cover narrower and wider panes alike.
     canvas.width = spec.id === 'chat' && source
       ? Math.min(spec.pixelWidth, Math.max(1, Math.round(canvas.height * source.naturalWidth / source.naturalHeight)))
-      : spec.pixelWidth;
+      : spec.pixelWidth ?? Math.max(1, Math.floor(source.naturalWidth * fit));
     const ctx = canvas.getContext('2d', {alpha:false});
     ctx.fillStyle = spec.fill;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -930,7 +959,9 @@
       const scale = Math.max(canvas.width / source.naturalWidth, canvas.height / source.naturalHeight);
       const width = source.naturalWidth * scale, height = source.naturalHeight * scale;
       ctx.filter = spec.filter || 'none';
+      ctx.globalAlpha = spec.opacity ?? 1;
       ctx.drawImage(source, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      ctx.globalAlpha = 1;
       ctx.filter = 'none';
     }
     if (spec.tint) {
@@ -1009,11 +1040,14 @@
     refreshChatMembers = false;
     const retained = allowNative ? retainColumns(roots) : [];
     const elements = new Set(Array.from(entries.values(), ({element}) => element));
-    for (const [id, root] of roots) if (id.startsWith('surface-')) elements.add(root);
+    for (const [id, root] of roots) if (id.startsWith('surface-') || id.startsWith('cover-')) elements.add(root);
     for (const element of observed) if (!elements.has(element)) { resize.unobserve(element); observed.delete(element); }
     for (const element of elements) if (!observed.has(element)) { resize.observe(element); observed.add(element); }
     const {specs, marks} = describePanes(roots);
     const paneIds = new Set(specs.map(({id}) => id));
+    for (const id of wallpaperCache.keys()) {
+      if (id.startsWith('cover-') && !paneIds.has(id)) wallpaperCache.delete(id);
+    }
     const viewport = paneSignature(specs.filter(spec => spec.id !== 'sidebar'));
     if (viewport !== chatViewport) {
       chatGeometry = new WeakMap();
@@ -1036,9 +1070,9 @@
       if (frames.length === 20) break;
       if (pane === 'menu' || coveredColumns.some(node => node.contains(element))) continue;
       if (!paneIds.has(pane === 'plugins' ? 'center' : pane)) continue;
-      // Native menu surfaces mask the covered part of an ordinary hover
-      // lens. Preserve conservative occlusion for persistent content.
-      const underMenu = hover && pane.startsWith('surface-');
+      // A native portal masks the exposed control beneath it, including
+      // permanent cards that used to be visible only during hover.
+      const underMenu = pane.startsWith('surface-');
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
       else {
@@ -1116,18 +1150,18 @@
       }
       const reuse = specs.every(({id,key,solid}) => solid || installedPanes.get(id)?.key === key);
       const nextPanes = new Map(specs.map(({id,key}) => [id,{key}]));
-      const geometry = specs.map(({id,x,y,w,h,solid,radius}) => ({id,x,y,w,h,...(solid ? {solid,radius} : {})}));
+      const geometry = specs.map(({id,x,y,w,h,solid,radius,blur}) => ({id,x,y,w,h,
+        ...(solid ? {solid,radius} : {}), ...(blur !== undefined ? {blur} : {})}));
       let shown;
       if (reuse) {
         const response = bridge.updateGeometry(frames, geometry);
         if (!response.ok) throw new Error(response.error);
         shown = response.ids;
       } else {
-        const panes = await Promise.all(specs.map(async ({id,x,y,w,h,key,...colors}) => {
-          if (colors.solid) return {id,x,y,w,h,solid:colors.solid,radius:colors.radius};
-          if (installedPanes.get(id)?.key === key) return {id,x,y,w,h};
-          const {png} = await paint({id,key,...colors});
-          return {id,x,y,w,h,png};
+        const panes = await Promise.all(specs.map(async (spec, index) => {
+          if (spec.solid || installedPanes.get(spec.id)?.key === spec.key) return geometry[index];
+          const {png} = await paint(spec);
+          return {...geometry[index],png};
         }));
         if (version !== presentationVersion) {
           dirty = true;

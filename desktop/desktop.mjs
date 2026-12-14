@@ -123,7 +123,7 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   const paneIds = new Set();
   const panes = requestedPanes.map(item => {
     if (typeof item.id !== 'string' || paneIds.has(item.id) ||
-        (!['center','chat','sidebar'].includes(item.id) && !/^surface-[1-9][0-9]{0,8}$/.test(item.id))) {
+        (!['center','chat','sidebar'].includes(item.id) && !/^(?:surface|cover)-[1-9][0-9]{0,8}$/.test(item.id))) {
       throw new Error('Invalid backdrop');
     }
     paneIds.add(item.id);
@@ -140,6 +140,11 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
     const png = item.png;
     if (png != null && (geometryOnly || !(png instanceof Uint8Array) || png.byteLength > 16_000_000)) throw new Error('Invalid backdrop image');
     images.push(png == null ? null : Buffer.from(png));
+    if (item.id.startsWith('cover-')) {
+      const blur = item.blur ?? 0;
+      if (!Number.isFinite(blur) || blur < 0 || blur > 40) throw new Error('Invalid cover blur');
+      return {id:item.id, ...geometry(item), blur:blur * zoom};
+    }
     return {id:item.id, ...geometry(item)};
   });
   const ids = new Set();

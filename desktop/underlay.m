@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <CoreImage/CoreImage.h>
 #import <objc/runtime.h>
 #include <node_api.h>
 
@@ -340,7 +341,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         for (NSUInteger index = 0; index < panes.count; index++) {
             NSDictionary *pane = panes[index];
             NSString *key = pane[@"id"];
-            BOOL chatWallpaper = [key isEqualToString:@"chat"];
+            BOOL coverWallpaper = [key isEqualToString:@"chat"] || [key hasPrefix:@"cover-"];
             NSView *imageView = layer.images[key];
             if (!imageView) {
                 if (pane[@"solid"]) {
@@ -348,7 +349,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                     imageView.wantsLayer = YES;
                     imageView.layer.masksToBounds = YES;
                     imageView.layer.cornerCurve = kCACornerCurveCircular;
-                } else if (chatWallpaper) {
+                } else if (coverWallpaper) {
                     imageView = [[NSView alloc] initWithFrame:Frame(pane)];
                     imageView.wantsLayer = YES;
                     imageView.layer.masksToBounds = YES;
@@ -364,6 +365,15 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 else [layer addSubview:imageView positioned:NSWindowBelow relativeTo:nil];
             }
             if (!NSEqualRects(imageView.frame, Frame(pane))) imageView.frame = Frame(pane);
+            if (pane[@"blur"]) {
+                CGFloat radius = [pane[@"blur"] doubleValue];
+                CIFilter *current = imageView.layer.filters.firstObject;
+                if ([[current valueForKey:@"inputRadius"] doubleValue] != radius) {
+                    imageView.layer.filters = radius > 0
+                        ? @[[CIFilter filterWithName:@"CIGaussianBlur" withInputParameters:@{@"inputRadius": @(radius)}]]
+                        : nil;
+                }
+            }
             NSArray<NSNumber *> *solid = pane[@"solid"];
             if (solid) {
                 imageView.layer.backgroundColor = [NSColor colorWithSRGBRed:solid[0].doubleValue / 255
@@ -376,10 +386,10 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             }
             NSImage *decoded = DecodeImage(env, args[2], (uint32_t)index);
             if (decoded) {
-                if (chatWallpaper) imageView.layer.contents = (__bridge id)[decoded CGImageForProposedRect:NULL context:nil hints:nil];
+                if (coverWallpaper) imageView.layer.contents = (__bridge id)[decoded CGImageForProposedRect:NULL context:nil hints:nil];
                 else ((NSImageView *)imageView).image = decoded;
             }
-            if (chatWallpaper ? !imageView.layer.contents : !((NSImageView *)imageView).image) {
+            if (coverWallpaper ? !imageView.layer.contents : !((NSImageView *)imageView).image) {
                 [CATransaction commit];
                 return JsBoolean(env, NO);
             }

@@ -47,7 +47,7 @@ if "$embed_plugins"; then
 fi
 node "$desktop/patch-pilot.mjs" "$scratch/app" "$embed_plugins"
 xcrun clang -fobjc-arc -O2 -bundle -undefined dynamic_lookup -mmacosx-version-min=26.0 \
-  -framework AppKit -framework QuartzCore -I"$node_headers" "$desktop/underlay.m" -o "$scratch/app/pilot/underlay.node"
+  -framework AppKit -framework QuartzCore -framework CoreImage -I"$node_headers" "$desktop/underlay.m" -o "$scratch/app/pilot/underlay.node"
 node "$asar_root/bin/asar.js" pack "$scratch/app" "$res/app.asar" --unpack '*.node' --unpack-dir 'dsh'
 hash=$(node -e 'const {createHash}=require("node:crypto"); const asar=require(process.argv[1]); console.log(createHash("sha256").update(asar.getRawHeader(process.argv[2]).headerString).digest("hex"));' "$asar_root" "$res/app.asar")
 plist="$app/Contents/Info.plist"

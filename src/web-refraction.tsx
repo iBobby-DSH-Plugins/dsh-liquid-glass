@@ -3,9 +3,9 @@ import {createDisplacementMap, lensAttributes, RefractionFilters, type Lens} fro
 import {trackHistoryVisibility} from './history-visibility';
 import type {WebTarget} from './glass-surface';
 
-const targetContext = '[data-slot="sidebar"], [data-conversation-region="chat"], header[data-window-drag]';
-const targetStructure = '[data-trigger-menu], [data-chat-node-key], [data-slot="sidebar"], [data-conversation-region], header[data-window-drag], [data-conversation-header-corner], [class*="_newSessionLabel"]';
-const contextAttributes = ['data-slot', 'data-conversation-region', 'data-window-drag', 'data-conversation-header-corner'];
+const targetContext = '[data-slot="sidebar"], [data-conversation-region="chat"], header[data-window-drag], [data-sidebar-right-guide]';
+const targetStructure = '[data-trigger-menu], [data-chat-node-key], [data-slot="sidebar"], [data-conversation-region], header[data-window-drag], [data-conversation-header-corner], [class*="_newSessionLabel"], [data-sidebar-right-guide]';
+const contextAttributes = ['data-slot', 'data-conversation-region', 'data-window-drag', 'data-conversation-header-corner', 'data-sidebar-right-guide', 'data-sidebar-right-guide-entry'];
 const targetAttributes = [
   ...contextAttributes, 'data-animating', 'data-dragging',
   'class', 'role', 'disabled', 'href', 'aria-current', 'aria-expanded', 'aria-selected', 'aria-label',

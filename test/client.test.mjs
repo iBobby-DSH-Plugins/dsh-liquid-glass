@@ -103,7 +103,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     }
     for (const target of targets.slice(0, -1)) {
       const regular = target.scope === 'plugins' || target === quote || target.selector.startsWith('[data-conversation-region="chat"] [data-composer-seat] [data-composer-card]') ||
-        target.selector.includes('[data-sidebar-right-guide] :is(') || readingSurfaces.some(marker => target.selector.includes(marker));
+        readingSurfaces.some(marker => target.selector.includes(marker));
       assert.equal(target.material, regular ? 'regular' : 'clear');
     }
     const menu = targets.find(({portal}) => portal === 'menu');
@@ -118,7 +118,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     }
     const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
     const guide = webTargets.filter(target => target.selector.includes('[data-sidebar-right-guide]'));
-    assert.deepEqual(guide.map(({material, hover}) => [material, hover]), [['regular', true], ['clear', true]]);
+    assert.deepEqual(guide.map(({material, hover}) => [material, hover]), [['clear', false], ['clear', true]]);
+    assert.ok(!guide[0].selector.includes(':hover'), 'The card stays mounted under the shell picker');
     assert.deepEqual(webTargets, targets
       .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
     const bubbleSelector = webTargets.at(-1).selector;

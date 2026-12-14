@@ -51,8 +51,10 @@ const dockTabIcon = `[data-dockkit-strip] button${namedIcon}`;
 const iconButton = `button:is(${hostClass('iconButton')}, ${compactGhostIcon}, ${dockTabIcon}):not(:disabled, [aria-disabled="true"])`;
 const guide = '[data-sidebar-right-guide]';
 const guideMenu = `${guide} [data-sidebar-right-guide-entry] button[aria-haspopup="menu"]:not(:disabled, [aria-disabled="true"])`;
-// Only the pointer over the menu trigger suppresses the parent lens.
-const guideCard = `${guide} :is([data-sidebar-right-guide-entry], button${hostClass('entry')}[aria-haspopup="menu"]):not(:disabled, [aria-disabled="true"], :has(button[aria-haspopup="menu"]:hover))`;
+const guideCard = `${guide} :is([data-sidebar-right-guide-entry], button${hostClass('entry')}[aria-haspopup="menu"]):not(:disabled, [aria-disabled="true"])`;
+// The shell picker owns its highlight, but never removes the launch card's lens.
+const guideAction = `${guideCard}:not(:has(button[aria-haspopup="menu"]:hover))`;
+const startActions = `:is(${sidebarStart}, ${guideAction})`;
 const sidebarColumn = '[class$="_frame"] > [class$="_sidebarCol"]';
 const sidebarIconButton = `${sidebarColumn} ${iconButton}`;
 const otherIconButton = `${iconButton}:not(${sidebarColumn} *, ${composerRow} *)`;
@@ -94,7 +96,7 @@ const sharedTargets = [
   glassTarget({selector: `${dockCards}, ${sessionPanel}`, material: 'regular'}),
   glassTarget({selector: `${thinkingHeader}, ${toBottom}, ${composerOpen}:not(:where(${addTrigger}))`, material: 'regular', lift: 'tool', compact: true}),
   glassTarget({selector: `${previewBadge}, :where(${composerAdd}), ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true, lift: 'badge'}),
-  glassTarget({selector: guideCard, lift: 'card', material: 'regular', hover: true}),
+  glassTarget({selector: guideCard, compact: true}),
   glassTarget({selector: guideMenu, compact: true, hover: true}),
   glassTarget({selector: otherComposerTool, lift: 'tool', compact: true, material: 'regular', hover: true}),
   glassTarget({selector: composerPrimary, compact: true, material: 'regular', hover: true,
@@ -203,7 +205,7 @@ ${triggerMenu} button[role="option"] {
 }
 /* Chromium clears native targets before AppKit paints. Keep feedback in the
    control's own layer, including when a menu takes the pointer away. */
-${guideCard}:hover:not([inert]), ${composerOpen}:not(:disabled),
+${composerOpen}:not(:disabled),
 ${highlightedControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 9%;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent),
@@ -212,7 +214,7 @@ ${highlightedControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-
 ${composerOpen}:not(:disabled), ${highlightedControls}:is([aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 16%;
 }
-${guideCard}:active, ${highlightedControls}:active {
+${highlightedControls}:active {
   --dsh-control-highlight: 21%;
 }
 ${composerPrimary}:hover {
@@ -229,16 +231,22 @@ ${guideMenu}:hover, ${guideMenu}[aria-expanded="true"],
 [data-sidebar-right-panel] [data-dockkit-strip] ${iconButton}:active {
   --dsh-glass-opacity: 21%;
 }
-${guideMenu}[aria-expanded="true"]:not(:hover), ${guideCard}[aria-expanded="true"]:not(:hover) {
+${guideMenu}[aria-expanded="true"]:not(:hover) {
   background-color: var(--dsw-alias-interactive-bg-hover) !important;
 }
 /* The terminal's full-size launch button sits above the card lens.
    Keep its focus ring and press feedback, and leave the menu independent. */
-${guideCard}:hover > button${hostClass('main')}:hover:not(:active, :disabled) {
+${guideCard} > button${hostClass('main')}:not(:active, :disabled) {
   background: transparent !important;
 }
-${guideCard}:hover :is(${hostClass('entryDescription')}, ${hostClass('description')}) {
+${guideCard} :is(${hostClass('entryDescription')}, ${hostClass('description')}) {
   color: var(--dsw-alias-label-secondary, currentColor) !important;
+}
+/* Protect small text over bright art without adding a backdrop filter or
+   an opaque parent fill that would block the nested shell picker. */
+:where(body[data-ds-dark-theme] [data-dsh-native-wallpaper="cover"]) ${guideCard}[data-dsh-native-glass] {
+  --dsh-start-shade: inset 0 0 0 60px rgb(16 12 28 / 30%);
+  box-shadow: var(--dsh-start-shade) !important;
 }
 /* Keep the Regular edge and tint through native frame replacement on resize. */
 ${thinkingHeader} {
@@ -319,7 +327,7 @@ ${thinkingHeader}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosu
 }
 /* The host fades the fill over 200ms. Swap it in the same paint as the
    lens so switching renderers cannot expose an empty or double-tinted button. */
-${sidebarStart} {
+${sidebarStart}, ${guideCard} {
   transition-property: none !important;
 }
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
@@ -367,10 +375,10 @@ ${updateButton} {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       /* AppKit owns the permanent lens. Overlay a highlight without replacing it. */
-      ${sidebarStart}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
-        box-shadow: inset 0 0 0 64px rgb(255 255 255 / 6%) !important;
+      ${startActions}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible, [aria-expanded="true"]) {
+        box-shadow: inset 0 0 0 64px rgb(255 255 255 / 6%), var(--dsh-start-shade, 0 0 transparent) !important;
       }
-      ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {
+      ${startActions}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):is(:hover, :focus-visible, [aria-expanded="true"]) {
         background-color: color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), rgb(255 255 255 / 6%)) !important;
       }
     }
