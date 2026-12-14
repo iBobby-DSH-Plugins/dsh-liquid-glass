@@ -109,7 +109,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     document.body.append(startupCover);
     const style = document.querySelector('style'), calls = [];
     const rules = ${JSON.stringify(targets)};
-    style.dataset.dshNativeTargets = JSON.stringify(rules.map(rule => rule.selector.endsWith('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
+    style.dataset.dshNativeTargets = JSON.stringify(rules.map(rule => rule.selector.includes('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
     style.textContent = ${JSON.stringify(css)};
     const wallpaper = document.createElement('canvas');
     wallpaper.width = 120;
@@ -542,7 +542,7 @@ async function checkChatWindow(evaluate, chromium) {
       chat.append(bubble);
       return bubble;
     });
-    style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.selector.endsWith('[data-message-bubble]')));
+    style.dataset.dshNativeTargets = JSON.stringify(rules.filter(rule => rule.selector.includes('[data-message-bubble]')));
   `);
   await poll(() => evaluate("bubbles[0].hasAttribute('data-dsh-native-glass')"), 'Missing first visible bubble', chromium);
   assert.ok(await evaluate('transparent(bubbles[0])'), 'A native chat bubble must not also paint a Web background');
@@ -688,6 +688,24 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
     'Idle controls must have neither native nor Web glass');
   await poll(() => evaluate("regularFrame('thinking') && plainHistory()"),
     'Only the independent thinking header should use native Regular', chromium);
+  await evaluate(`
+    fixture('chat-history').insertAdjacentHTML('afterbegin',
+      '<div data-question-reply="settled" id="reply-row"><div><div id="reply-face" style="background:#282828">' +
+      '<dl style="margin:0"><div><dt>Format?</dt><dd>Text</dd></div><div><dt>Language?</dt><dd>Chinese</dd></div></dl>' +
+      '</div></div><div id="reply-actions"><span>12:00</span><button>Copy</button></div></div>');
+  `);
+  await poll(() => evaluate("native('reply-face') && !native('reply-row') && !native('reply-actions')"),
+    'Answered questions need one lens around the content only', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate("web('reply-face') && !native('reply-face') && !web('reply-actions')"),
+    'Answered questions must recover Web glass on blur', chromium);
+  await evaluate(`
+    fixture('reply-face').innerHTML = '<p>Plain reply</p>';
+    style.dataset.dshNativeTargets = JSON.stringify(rules.map(rule => rule.selector.includes('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
+    focus(true);
+  `);
+  await poll(() => evaluate("regularFrame('reply-face')"), 'Plain reply must recover native glass', chromium);
+  await evaluate("fixture('reply-row').remove(); style.dataset.dshNativeTargets = JSON.stringify(rules)");
   await evaluate(`
     const dock = fixture('hero').closest('[data-composer-seat]');
     dock.insertAdjacentHTML('afterbegin',
@@ -1173,9 +1191,12 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
     fixture.dataset.conversationRegion = 'chat';
     fixture.innerHTML = '<div id="web-glass-bubble" data-message-bubble style="height:40px;border-radius:12px;corner-shape:superellipse(1.5)">Bubble</div>' +
       '<div data-turn-tail><div data-clock="end"><button id="web-glass-hover" style="border-radius:9999px;corner-shape:superellipse(1.5)">Copy</button></div></div>' +
+      '<div data-question-reply="answered"><div><div id="web-glass-reply" style="height:35px;border-radius:12px"><dl style="margin:0"><dt>Format?</dt><dd>Text</dd></dl></div></div></div>' +
       '<div style="height:1500px"></div><div id="web-glass-offscreen" data-message-bubble style="height:40px">Offscreen</div>';
     document.body.append(fixture);
   })()`);
+  await poll(() => evaluate(lensInstalled('#web-glass-reply', bubbleMaterial)),
+    `Answered questions must follow the Web ${bubbleMaterial} user bubble preference`, chromium);
   await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)),
     `Visible bubbles did not install the shared Web ${bubbleMaterial} lens`, chromium);
 

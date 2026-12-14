@@ -3,7 +3,9 @@ import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarTrigger, sidebarSettings, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
 const chat = '[data-conversation-region="chat"]';
-export const userBubble = `${chat} [data-message-bubble]`;
+// Settled replies omit data-message-bubble. Keep the timestamp and copy action outside the lens.
+const bubbleFace = ':is([data-message-bubble], [data-question-reply] > div > div:has(> :is(dl, p)))';
+export const userBubble = `${chat} ${bubbleFace}`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const composer = `${chat} [data-composer-seat]`;
 // Only the InputBar row. Attachments, overlay actions and picker contents
@@ -124,7 +126,7 @@ function chatWallpaperBubbleCss(material: Material) {
   --dsh-glass-chat-handoff-opacity: 46%;
 }` : '';
   return `${handoff}
-:where(body[data-ds-dark-theme]) [data-conversation-region="chat"][data-dsh-web-chat-wallpaper]:not([data-dsh-native-wallpaper]) [data-message-bubble]:not([data-dsh-native-glass]) {
+:where(body[data-ds-dark-theme]) [data-conversation-region="chat"][data-dsh-web-chat-wallpaper]:not([data-dsh-native-wallpaper]) ${bubbleFace}:not([data-dsh-native-glass]) {
   --dsh-glass-surface-fill: var(--dsh-glass-chat-handoff-fill, ${fill});
   --dsh-glass-backdrop-tone: var(--dsh-glass-chat-handoff-filter, ${filter});
   --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);${material === 'regular' ? `

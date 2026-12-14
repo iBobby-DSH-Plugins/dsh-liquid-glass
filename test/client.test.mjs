@@ -85,7 +85,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear', anchor: true,
     });
     assert.deepEqual(targets.at(-1), {
-      selector: '[data-conversation-region="chat"] [data-message-bubble]', pane: 'chat', material: bubbleMaterial,
+      selector: '[data-conversation-region="chat"] :is([data-message-bubble], [data-question-reply] > div > div:has(> :is(dl, p)))', pane: 'chat', material: bubbleMaterial,
     });
     const quote = targets.find(({selector}) => selector.includes('[data-text-interaction-surface]'));
     assert.ok(quote);

@@ -531,7 +531,7 @@
       style: material,
       ...(pane === 'sidebar' && material === 'clear' && !tint &&
         css.getPropertyValue('--dsh-glass-clear-highlight-mix').trim() !== '0%' ? {sidebarHandoff: true} : {}),
-      ...(pane === 'chat' && material === 'regular' && element.hasAttribute('data-message-bubble') ? {chatHandoff: true} : {}),
+      ...(pane === 'chat' && material === 'regular' && element.matches('[data-message-bubble], [data-question-reply] > div > div') ? {chatHandoff: true} : {}),
       ...(rgba ? {tint: rgba} : {}),
     };
   }

@@ -9,7 +9,7 @@ const contextAttributes = ['data-slot', 'data-conversation-region', 'data-window
 const targetAttributes = [
   ...contextAttributes, 'data-animating', 'data-dragging',
   'class', 'role', 'disabled', 'href', 'aria-current', 'aria-expanded', 'aria-selected', 'aria-label',
-  'aria-disabled', 'aria-haspopup', 'aria-pressed', 'data-row-key', 'data-message-bubble',
+  'aria-disabled', 'aria-haspopup', 'aria-pressed', 'data-row-key', 'data-message-bubble', 'data-question-reply',
   'data-variant', 'data-expanded', 'data-open', 'data-disclosure-header',
   'hidden', 'data-chat-motion', 'data-chat-node-key', 'data-turn-process-member',
   'data-composer-seat', 'data-composer-card', 'data-state', 'aria-busy', 'data-testid', 'data-goal-bar', 'data-queue-dock',
