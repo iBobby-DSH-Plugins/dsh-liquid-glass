@@ -3,6 +3,7 @@ import type {Material} from './preferences';
 
 const nativeGlass = '[data-dsh-native-glass]';
 export type WebTarget = {selector: string; pane: keyof typeof lensAttributes; material: Material; hover: boolean};
+type WebLift = 'control' | 'card' | 'tool' | 'badge';
 type EdgeProfile = {top: number[]; bottom: number[]};
 
 // Clear lets the wallpaper show through. Regular uses more of the theme fill to stabilize contrast behind text.
@@ -50,7 +51,7 @@ ${nativeGlass} {
 }
 `;
 
-export function glassTarget({selector, pane = 'chat', scope, material = 'clear', tint, portal, compact, anchor, transient, hover = false}: {
+export function glassTarget({selector, pane = 'chat', scope, material = 'clear', tint, portal, compact, lift, anchor, transient, hover = false}: {
   selector: string;
   pane?: 'sidebar' | 'chat';
   scope?: 'plugins';
@@ -58,6 +59,7 @@ export function glassTarget({selector, pane = 'chat', scope, material = 'clear',
   tint?: `--${string}`;
   portal?: 'menu';
   compact?: boolean;
+  lift?: WebLift;
   anchor?: boolean;
   transient?: boolean;
   hover?: boolean;
@@ -72,12 +74,12 @@ export function glassTarget({selector, pane = 'chat', scope, material = 'clear',
       ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}),
       ...(transient ? {transient} : {}), ...(hover ? {hover} : {})},
     web: {selector, pane, material, hover} satisfies WebTarget,
-    webCss: glassSurface(surface, pane, material, compact, hover),
+    webCss: glassSurface(surface, pane, material, compact, hover, lift),
   };
 }
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
-export function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false) {
+export function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false, lift?: WebLift) {
   const blur = compact ? '6px' : '10px';
   const tone = webMaterials[material];
   const opacity = compact ? tone.compactOpacity : tone.opacity;
@@ -85,13 +87,19 @@ export function glassSurface(surface: string, pane: WebTarget['pane'], material:
   const base = 'var(--dsw-alias-bg-layer-1, Canvas)';
   const light = 'var(--dsh-glass-light, white)';
   const rim = 'var(--dsh-glass-edge-shadow, inset 0 0 0 1px)';
+  const palette = 'var(--dsh-glass-fill, var(--dsh-glass-base-fill))';
+  const surfaceFill = lift
+    ? `color-mix(in srgb, ${palette}, ${light} var(--dsh-glass-${lift}-lift, 0%))`
+    : palette;
   const fill = 'color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), transparent)';
   const backdrop = `var(--dsh-glass-filter, blur(${blur}) var(--dsh-glass-backdrop-tone,))`;
-  const lowerReflection = (shape: string, strength: string) =>
-    `radial-gradient(ellipse ${shape} at bottom right, color-mix(in srgb, ${light} ${strength}, transparent), transparent)`;
-  const softReflection = material === 'regular' ? `radial-gradient(ellipse 72px 22px at top left,
-    color-mix(in srgb, ${light} var(--dsh-glass-reflection, 9%), transparent), transparent), ${lowerReflection('60px 18px', '4%')}`
-    : lowerReflection('60px 18px', '5%');
+  // Size the gradient tile, since Chromium rejects mixed units in gradient radii.
+  const glint = (corner: string, size: string, strength: string) =>
+    `radial-gradient(ellipse 100% 100% at ${corner}, color-mix(in srgb, ${light} ${strength}, transparent), transparent) ${corner} / ${size} no-repeat`;
+  const lower = glint('bottom right', 'min(60px, 32%) min(18px, 50%)', material === 'regular' ? '4%' : '5%');
+  const softReflection = material === 'regular'
+    ? `${glint('top left', 'min(72px, 36%) min(22px, 55%)', 'var(--dsh-glass-reflection, 9%)')}, ${lower}`
+    : lower;
   const fallback = `
     background: var(--dsh-glass-fallback, var(--dsw-alias-bg-layer-1, Canvas)) !important;
     border-color: var(--dsh-glass-edge, var(--dsw-alias-border-l2, transparent)) !important;
@@ -145,7 +153,7 @@ ${surface} {
   --dsh-glass-edge-reflection: ${edgeReflection(light, tone.edge)};
   --dsh-glass-soft-reflection: ${softReflection};
   --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} ${tone.highlight});
-  --dsh-glass-surface-fill: var(--dsh-glass-fill, var(--dsh-glass-base-fill));
+  --dsh-glass-surface-fill: ${surfaceFill};
   --dsh-glass-base-opacity: ${opacity};
   background:
     var(--dsh-glass-edge-reflection),

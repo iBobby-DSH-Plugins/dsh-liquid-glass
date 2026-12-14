@@ -1261,11 +1261,11 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
       else body.setAttribute('data-ds-dark-theme', dark);
     }
   })()`);
-  assert.notEqual(webWallpaper[0], withoutWallpaper[0]);
+  assert.deepEqual(webWallpaper, withoutWallpaper,
+    'Standalone Web and Desktop blur must share the dark bubble tone');
   assert.match(webWallpaper[1], /brightness/);
-  assert.equal(withoutWallpaper[2], '');
   assert.equal(webWallpaper[2], bubbleMaterial === 'regular' ? '.67' : '');
-  assert.deepEqual(nativeWallpaper, withoutWallpaper);
+  assert.doesNotMatch(nativeWallpaper[1], /brightness/, 'Do not tone the native wallpaper twice');
   const supportsCornerShape = await evaluate('CSS.supports("corner-shape", "round")');
   const cornerStyle = selector => evaluate(`(() => {
     const css = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
@@ -1311,6 +1311,15 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   assert.ok(await evaluate(`document.querySelectorAll('#web-glass-fixture [data-dsh-bubble-lens]').length === ${reading.length} &&
     ${JSON.stringify(reading)}.every(id => getComputedStyle(document.querySelector(id)).backdropFilter.includes('blur(8px)'))`),
     'Regular lenses must blur text passing underneath the header and dock');
+  assert.ok(await evaluate(`(() => {
+    const paint = id => {
+      const css = getComputedStyle(document.querySelector(id));
+      return [css.backgroundColor, css.backgroundImage, css.boxShadow, css.backgroundSize];
+    };
+    const quote = paint('#selection');
+    return JSON.stringify(quote) === JSON.stringify(paint('#todo')) &&
+      quote[1].includes('radial-gradient') && quote[3].includes('36%') && quote[3].includes('55%');
+  })()`), 'Selection and Todo must share the same size-limited Regular highlights');
   assert.ok(await evaluate(`(() => {
     const layers = ${JSON.stringify(reading)}.map(id => document.querySelector(id));
     const filters = () => layers.map(el => getComputedStyle(el).backdropFilter);

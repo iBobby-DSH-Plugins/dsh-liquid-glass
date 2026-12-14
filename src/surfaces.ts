@@ -82,6 +82,8 @@ const portalMenu = ':is(body, body > [data-document-portal]) > [data-menu-materi
 const triggerMenu = '[data-trigger-menu][data-menu-material]';
 const menuSurface = `:is(${portalMenu}, ${triggerMenu})`;
 
+// Selection must be discovered immediately. Its paint is shared with the dock.
+const readingCards = `:is(${quoteBar}, ${dockCards}, ${toBottom})`;
 const sharedTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true, anchor: true}),
   glassTarget({selector: `${selectedSession}, ${currentSidebarEntry}, ${activeSidebarControl}, ${activeSidebarFooter}`, pane: 'sidebar', compact: true}),
@@ -90,29 +92,29 @@ const sharedTargets = [
   glassTarget({selector: quoteBar, material: 'regular', transient: true}),
   // Keep the composer ahead of long history when Desktop reaches its frame limit.
   glassTarget({selector: `${dockCards}, ${sessionPanel}`, material: 'regular'}),
-  glassTarget({selector: `${thinkingHeader}, ${toBottom}, ${composerOpen}:not(:where(${addTrigger}))`, material: 'regular', compact: true}),
-  glassTarget({selector: `${previewBadge}, :where(${composerAdd}), ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true}),
-  glassTarget({selector: guideCard, material: 'regular', hover: true}),
+  glassTarget({selector: `${thinkingHeader}, ${toBottom}, ${composerOpen}:not(:where(${addTrigger}))`, material: 'regular', lift: 'tool', compact: true}),
+  glassTarget({selector: `${previewBadge}, :where(${composerAdd}), ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true, lift: 'badge'}),
+  glassTarget({selector: guideCard, lift: 'card', material: 'regular', hover: true}),
   glassTarget({selector: guideMenu, compact: true, hover: true}),
-  glassTarget({selector: otherComposerTool, compact: true, material: 'regular', hover: true}),
+  glassTarget({selector: otherComposerTool, lift: 'tool', compact: true, material: 'regular', hover: true}),
   glassTarget({selector: composerPrimary, compact: true, material: 'regular', hover: true,
     tint: '--dsw-alias-button-info-fill'}),
-  glassTarget({selector: chatControls, compact: true, hover: true}),
+  glassTarget({selector: chatControls, lift: 'control', compact: true, hover: true}),
   glassTarget({selector: addPlugin, scope: 'plugins', material: 'regular',
     tint: '--dsw-alias-button-primary-fill'}),
-  glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, scope: 'plugins',
+  glassTarget({selector: `${refreshPlugins}, ${morePlugins}`, scope: 'plugins', lift: 'card',
     material: 'regular', hover: true}),
   glassTarget({selector: menuSurface, scope: 'plugins', material: 'regular', portal: 'menu',
     tint: '--dsw-menu-surface-fill'}),
-  glassTarget({selector: `${pluginCards}:not([data-plugin-highlight])`, scope: 'plugins',
+  glassTarget({selector: `${pluginCards}:not([data-plugin-highlight])`, scope: 'plugins', lift: 'card',
     material: 'regular', hover: true}),
   glassTarget({selector: `${pluginSwitch}[aria-checked="true"]`, scope: 'plugins',
     material: 'regular', tint: '--dsw-alias-brand-primary'}),
   glassTarget({selector: `${pluginSwitch}[aria-checked="false"]`, scope: 'plugins',
-    material: 'regular'}),
+    material: 'regular', lift: 'tool'}),
 ];
 
-// Match the native tone on the shared desktop wallpaper after the focus handoff.
+// Use the same dark tone with or without the Desktop wallpaper cache.
 function chatWallpaperBubbleCss(material: Material) {
   const [highlight, brightness, saturation] = material === 'clear'
     ? ['28%', '1.44', '.90']
@@ -126,7 +128,7 @@ function chatWallpaperBubbleCss(material: Material) {
   --dsh-glass-chat-handoff-opacity: 46%;
 }` : '';
   return `${handoff}
-:where(body[data-ds-dark-theme]) [data-conversation-region="chat"][data-dsh-web-chat-wallpaper]:not([data-dsh-native-wallpaper]) ${bubbleFace}:not([data-dsh-native-glass]) {
+:where(body[data-ds-dark-theme]) ${chat}:not([data-dsh-native-wallpaper]) ${bubbleFace}:not([data-dsh-native-glass]) {
   --dsh-glass-surface-fill: var(--dsh-glass-chat-handoff-fill, ${fill});
   --dsh-glass-backdrop-tone: var(--dsh-glass-chat-handoff-filter, ${filter});
   --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);${material === 'regular' ? `
@@ -148,7 +150,7 @@ export function glassSurfaces(bubbleMaterial: Material) {
   };
 }
 
-const readingGlass = `:is(${quoteBar}, ${thinkingHeader}, ${toBottom}, ${dockCards}, ${sessionPanel})`;
+const readingGlass = `:is(${readingCards}, ${thinkingHeader}, ${sessionPanel})`;
 
 // Companion controls are composed by the native segmented control and menu
 // adapters. Preserve their DOM hit targets and selection ink on handoff.
@@ -171,14 +173,25 @@ ${webMenuRow}${hostClass('danger')} {
   --dsh-glass-fill: var(--dsw-alias-interactive-bg-hover-danger);
 }
 
+/* Mix the theme's actual fill, including custom wallpaper palettes. */
+body[data-ds-dark-theme] {
+  --dsh-glass-control-lift: 76%;
+  --dsh-glass-badge-lift: 54%;
+  --dsh-glass-card-lift: 26%;
+  --dsh-glass-tool-lift: 22%;
+}
+
 /* Keep the semantic tint when the platform cannot draw a native track. */
 ${pluginSwitch}[aria-checked="true"], ${addPlugin} {
   --dsh-glass-fill: var(--dsw-alias-brand-primary);
   --dsh-glass-opacity: 80%;
 }
+:where(body[data-ds-dark-theme]) ${addPlugin}:not([data-dsh-native-glass]) {
+  --dsh-glass-opacity: 98%;
+}
 ${menuSurface}:not([data-dsh-native-glass]) {
   --dsh-glass-fill: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1));
-  --dsh-glass-opacity: 88%;
+  --dsh-glass-opacity: 92%;
 }
 
 ${triggerMenu} > :first-child[aria-hidden="true"] {
@@ -266,6 +279,7 @@ ${composer} :is(${goal}, ${queue})::before {
 ${readingGlass} {
   --dsh-glass-fill: var(--dsw-alias-bg-layer-1, Canvas);
   --dsh-glass-opacity: 72%;
+  --dsh-glass-surface-fill: var(--dsh-glass-fill);
   --dsh-glass-reflection: 24%;
   /* Diffuse before displacement. Blurring a clipped SVG output leaves
      partly transparent edges that reveal the original sharp glyphs. */
@@ -299,11 +313,11 @@ ${thinkingHeader}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosu
     ${readingGlass}[data-dsh-native-glass] {
       background-color: color-mix(in srgb, var(--dsh-glass-fill) var(--dsh-glass-opacity), transparent) !important;
     }
-    :is(${quoteBar}, ${dockCards}, ${toBottom}) {
+    ${readingCards} {
       --dsh-glass-fill: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 88%, var(--dsw-alias-label-primary, CanvasText));
       --dsh-glass-opacity: 64%;
     }
-    :is(${quoteBar}, ${dockCards}, ${toBottom})[data-dsh-native-glass] {
+    ${readingCards}[data-dsh-native-glass] {
       box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%),
         inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent) !important;
     }
