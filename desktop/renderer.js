@@ -18,7 +18,8 @@
   };
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const shellSelector = '[class$="_frame"]:has(> [class$="_sidebarCol"], > [class$="_centerCol"])';
-  const menuSurfaceSelector = ':is(body, body > [data-document-portal]) > [data-menu-material]:is([role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]), [data-model-menu]:is([role="menu"], [role="group"])):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
+  const inlineMenu = '[data-composer-overlay] [data-trigger-menu][data-menu-material]';
+  const menuSurfaceSelector = inlineMenu + ', :is(body, body > [data-document-portal]) > [data-menu-material]:is([role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]), [data-model-menu]:is([role="menu"], [role="group"])):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
   const menuItemSelector = 'button[role="menuitem"]:not(:disabled, [aria-disabled="true"])';
   const menuSelectedFill = '[class~="selectedFill"], [class$="_selectedFill"], [class*="_selectedFill "], [class^="_selectedFill_"], [class*=" _selectedFill_"]';
   const menuDanger = '[class~="danger"], [class$="_danger"], [class*="_danger "], [class^="_danger_"], [class*=" _danger_"]';
@@ -31,7 +32,7 @@
   const effectAttributes = new Set([
     'data-dsh-native-glass', 'data-dsh-native-covered', 'data-dsh-native-fill', 'data-dsh-native-wallpaper',
     'data-dsh-bubble-lens', 'data-dsh-sidebar-lens', nativeTabsAttribute,
-    menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, ...Object.values(webWallpaperAttributes),
+    'data-dsh-lens-layer', menuBackingAttribute, menuCutoutAttribute, pinnedPluginListAttribute, ...Object.values(webWallpaperAttributes),
   ]);
   let targetSource = null;
   let targets = [];
@@ -94,9 +95,18 @@
     [data-dsh-native-menu-backing],
     [data-dsh-native-glass][data-menu-material] > :first-child[aria-hidden="true"] { visibility: hidden !important; }
     body [data-dsh-native-glass][data-menu-material] { background: transparent !important; }
-    body [data-dsh-native-glass][data-menu-material] button:is([role="menuitem"], [role="menuitemradio"])[data-dsh-native-glass] {
+    body [data-dsh-native-glass][data-menu-material] button:is([role="menuitem"], [role="menuitemradio"], [role="option"])[data-dsh-native-glass] {
       background: transparent !important;
     }
+    [data-dsh-lens-layer="content"] { clip-path: var(--dsh-lens-path) !important; }
+    body [data-dsh-lens-layer="card"] { background-color: transparent !important; isolation: isolate; }
+    body [data-dsh-lens-layer="seat"] { background-size: 0 0 !important; }
+    body :is([data-dsh-lens-layer="card"], [data-dsh-lens-layer="seat"])::before {
+      content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      border-radius: inherit; clip-path: var(--dsh-lens-path);
+      background: var(--dsh-card-color);
+    }
+    body [data-dsh-lens-layer="seat"]::before { background-image: inherit; }
     [data-dsh-native-menu-cutout] { clip-path: var(--dsh-native-menu-cutout); }
   `;
   document.head.append(style);
@@ -474,10 +484,9 @@
       if (parent.getAnimations().some(animation => animation.playState === 'running' &&
           animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'translate' in frame || 'opacity' in frame))) return;
       const css = getComputedStyle(parent);
-      // The input card paints above AppKit. Keep Web refraction when its
-      // backing hides the lens, without clearing the editor or draft behind it.
-      if (parent.hasAttribute('data-composer-card') &&
-          (css.backgroundImage !== 'none' || colorComponents(css.backgroundColor)?.[3] === 255)) return;
+      if (parent.hasAttribute('data-composer-card') && !element.closest('[data-trigger-menu]')) {
+        if (css.backgroundImage !== 'none' || !freeBackground(parent)) return;
+      }
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
       const clipY = /hidden|clip|auto|scroll/.test(css.overflowY);
       if (!clipX && !clipY) continue;
@@ -527,7 +536,85 @@
     };
   }
 
+  // The shell cannot be clipped around its own descendants. Expose the
+  // underlay through the paint behind them, keeping DOM hit targets intact.
+  const lensLayers = new Map();
+  function freeBackground(node) {
+    return node.hasAttribute('data-dsh-lens-layer') || getComputedStyle(node, '::before').content === 'none';
+  }
+
+  function aperture(rect, origin, radius) {
+    const l = rect.left - origin.left, t = rect.top - origin.top;
+    const r = rect.right - origin.left, b = rect.bottom - origin.top;
+    const a = Math.min(radius, rect.width / 2, rect.height / 2);
+    const arc = a ? `A${a} ${a} 0 0 1` : 'L';
+    return `M${l+a} ${t}H${r-a}${arc} ${r} ${t+a}V${b-a}${arc} ${r-a} ${b}H${l+a}${arc} ${l} ${b-a}V${t+a}${arc} ${l+a} ${t}Z`;
+  }
+
+  function cardColor(node) {
+    const active = node.getAttribute('data-dsh-lens-layer') === 'card';
+    if (active) node.removeAttribute('data-dsh-lens-layer');
+    const color = getComputedStyle(node).backgroundColor;
+    if (active) node.setAttribute('data-dsh-lens-layer', 'card');
+    return color;
+  }
+
+  function syncLensLayers(elements) {
+    const layers = new Map();
+    function expose(node, kind, rect, radius) {
+      const box = node.getBoundingClientRect();
+      if (!overlapsMenu(box, rect) || !box.width || !box.height) return;
+      const origin = kind === 'content' ? box : {left:box.left + node.clientLeft, top:box.top + node.clientTop};
+      if (!layers.has(node)) layers.set(node, {kind, box, holes: []});
+      layers.get(node).holes.push(aperture(rect, origin, radius));
+    }
+    for (const element of elements) {
+      if (!element.isConnected) continue;
+      const card = element.closest('[data-composer-card]');
+      if (!card || (element.closest('[data-trigger-menu]') && !element.matches(inlineMenu))) continue;
+      const seat = card.closest('[data-composer-seat]');
+      if (!seat) continue;
+      const rect = element.getBoundingClientRect();
+      const css = getComputedStyle(element);
+      const radius = parseFloat(css.borderTopLeftRadius) || 0;
+      if (!element.matches(inlineMenu)) expose(card, 'card', rect, radius);
+      if (getComputedStyle(seat).backgroundImage !== 'none') expose(seat, 'seat', rect, radius);
+      // Slots use display:contents. Descend to the first actual paint box.
+      function clipBehind(node) {
+        if (getComputedStyle(node).display === 'contents') {
+          for (const child of node.children) clipBehind(child);
+        } else expose(node, 'content', rect, radius);
+      }
+      for (const sibling of seat.parentElement.children) if (sibling !== seat) clipBehind(sibling);
+      if (element.matches(inlineMenu)) {
+        for (let child = card; child !== seat; child = child.parentElement) {
+          for (const sibling of child.parentElement.children) if (sibling !== child) clipBehind(sibling);
+        }
+      }
+    }
+    for (const node of lensLayers.keys()) {
+      if (layers.has(node)) continue;
+      node.removeAttribute('data-dsh-lens-layer');
+      node.style.removeProperty('--dsh-lens-path');
+      node.style.removeProperty('--dsh-card-color');
+      lensLayers.delete(node);
+    }
+    for (const [node, {kind, box, holes}] of layers) {
+      // The outer contour accommodates overflowing descendants and shadows.
+      const margin = Math.max(innerWidth, innerHeight);
+      const path = `path(evenodd, "M-${margin} -${margin}H${box.width + margin}V${box.height + margin}H-${margin}Z ${holes.join(' ')}")`;
+      if (kind === 'card') {
+        const color = cardColor(node);
+        if (node.style.getPropertyValue('--dsh-card-color') !== color) node.style.setProperty('--dsh-card-color', color);
+      }
+      if (lensLayers.get(node) !== path) node.style.setProperty('--dsh-lens-path', path);
+      if (!node.hasAttribute('data-dsh-lens-layer')) node.setAttribute('data-dsh-lens-layer', kind);
+      lensLayers.set(node, path);
+    }
+  }
+
   function synchronizeDecoration(elements) {
+    syncLensLayers(elements);
     for (const element of decorated) {
       if (!elements.has(element)) element.removeAttribute('data-dsh-native-glass');
     }
@@ -553,10 +640,10 @@
       return;
     }
     const {width, height} = shell.getBoundingClientRect();
-    const cutout = `path(evenodd, "M0 0H${width}V${height}H0Z ${items.map(({hole}) => hole).join(' ')}")`;
+    const cutout = items.every(item => !item.hole) ? '' : `path(evenodd, "M0 0H${width}V${height}H0Z ${items.map(({hole}) => hole).join(' ')}")`;
     if (nativeMenus?.shell !== shell || nativeMenus.cutout !== cutout) {
       shell.style.setProperty('--dsh-native-menu-cutout', cutout);
-      shell.setAttribute(menuCutoutAttribute, '');
+      shell.toggleAttribute(menuCutoutAttribute, !!cutout);
     }
     for (const backing of backings) {
       if (!previousBackings.includes(backing)) backing.setAttribute(menuBackingAttribute, '');
@@ -574,7 +661,13 @@
       element => [element.style.getPropertyValue('--dsh-menu-anchor'), element]));
     const items = [];
     for (const element of candidates) {
-      if (element.parentElement !== document.body && getComputedStyle(element.parentElement).display !== 'contents') continue;
+      const inline = element.matches(inlineMenu);
+      if (inline) {
+        const seat = element.closest('[data-composer-seat]');
+        if (!seat || !element.closest('[data-composer-card]') ||
+            (getComputedStyle(seat).backgroundImage !== 'none' && !freeBackground(seat))) continue;
+      }
+      if (!inline && element.parentElement !== document.body && getComputedStyle(element.parentElement).display !== 'contents') continue;
       const anchor = element.style.getPropertyValue('--dsh-menu-anchor');
       const backing = anchor && backings.get(anchor);
       if (!backing) continue;
@@ -599,12 +692,7 @@
       // Side-by-side child menus can share the shell cutout.
       if (candidates.some(other => other !== element && getComputedStyle(other).visibility === 'visible'
           && overlapsMenu(rect, other.getBoundingClientRect()))) continue;
-      const l = rect.left - bounds.left, t = rect.top - bounds.top;
-      const r = rect.right - bounds.left, b = rect.bottom - bounds.top;
-      const radius = Math.min(frame.radius, rect.width / 2, rect.height / 2);
-      const hole = `M${l + radius} ${t}H${r - radius}Q${r} ${t} ${r} ${t + radius}V${b - radius}` +
-        `Q${r} ${b} ${r - radius} ${b}H${l + radius}Q${l} ${b} ${l} ${b - radius}V${t + radius}` +
-        `Q${l} ${t} ${l + radius} ${t}Z`;
+      const hole = inline ? '' : aperture(rect, bounds, frame.radius);
       items.push({element, backing, rect, hole, frame: {...frame, level: 2}});
       if (items.length === 20) break;
     }
@@ -614,6 +702,7 @@
   function describeMenuRows({element: menu, frame: surface}) {
     const active = hoverMedia.matches ? ':focus-visible, :hover' : ':focus-visible';
     const selectors = [`${menuItemSelector}:is(${active}, ${menuSelectedFill})`];
+    if (menu.matches(inlineMenu)) selectors.push('button[role="option"][aria-selected="true"]:not(:disabled, [aria-disabled="true"])');
     if (menu.hasAttribute('data-model-menu')) {
       // The searchable list keeps focus on the input. Follow DSH's active
       // option so a stationary pointer cannot light a second row.
@@ -1049,6 +1138,12 @@
         bounds = visibleFrame(element, id, pane, material, tint, clipTop, clipBottom, underMenu ? menus : []);
         if (pane === 'chat') chatGeometry.set(element, bounds);
       }
+      if (bounds && element.closest('[data-composer-card]')) {
+        const fill = colorComponents(cardColor(element.closest('[data-composer-card]')));
+        bounds = {...bounds, backing: fill};
+        const seat = element.closest('[data-composer-seat]');
+        if (!seat || (getComputedStyle(seat).backgroundImage !== 'none' && !freeBackground(seat))) continue;
+      }
       if (!bounds || (!underMenu && menus.length && overlapsAnyMenu({
         left: bounds.x, top: bounds.y, right: bounds.x + bounds.w, bottom: bounds.y + bounds.h,
       }, menus))) continue;
@@ -1068,7 +1163,7 @@
       return ids.get(node);
     });
     const signature = JSON.stringify([mode, frames, backdrop, ownerIds, menus.map(({hole}) => hole)]);
-    if (signature === previous) return;
+    if (signature === previous) { syncLensLayers(decorated); return; }
     const version = presentationVersion;
     pending = true;
     try {

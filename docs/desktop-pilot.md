@@ -139,3 +139,16 @@ DSH 的窗口网格在展开、收起和拖拽时持续改变列宽。桥接跟�
 Web 折射在列宽变化期间复用位移图，按控件的当前像素尺寸更新 SVG，结束时再校准边缘。背景仍参与实时采样。离可视区较远的历史消息按首次离开时测得的高度占位，浏览器可以跳过其内部排版。回到附近时移除占位，交还宿主排版。
 
 检查性能时应分别记录短会话和含表格的长会话，分开展开与收起，确认原生标记在动画期间是否保留。还要检查滚回历史消息和返回底部的位置。仅重载插件不会更新 App 内的原生桥接。
+
+## Apple Liquid Glass 参考资料
+
+- [Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass) 和 [HIG · Materials](https://developer.apple.com/design/human-interface-guidelines/materials) 用于核对系统控件、内容层级、可读性与辅助功能。
+- [WWDC25 · Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/) 演示动态背景、交互反馈及材质选择。Regular 适合复杂背景。Clear 需要足够的对比度。Apple 建议避免叠放玻璃和混用两种材质。
+- [WWDC25 · Build an AppKit app with the new design](https://developer.apple.com/videos/play/wwdc2025/310/) 演示自定义玻璃、布局变化以及同组视图共享采样。排查移动、缩放和相邻按钮融合时可回看容器示例。
+- [NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview) 和 [tintColor](https://developer.apple.com/documentation/appkit/nsglasseffectview/tintcolor) 对应原生材质、圆角和着色。
+- [NSGlassEffectContainerView](https://developer.apple.com/documentation/appkit/nsglasseffectcontainerview) 用于同一逻辑组。间距影响相邻轮廓的融合，需保持独立轮廓的嵌套按钮单独绘制。
+- [Applying Liquid Glass to custom views](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views) 是 SwiftUI 的容器和形状过渡示例，供对照 AppKit 实现。
+
+### 输入框和内嵌菜单
+
+以下是 DSH 的 Electron 适配。AppKit 位于 Chromium 下方。输入框保留原有底色，只在原生按钮所在区域露出底层。内嵌菜单保留 DOM 位置、键盘选择和滚动，仅裁掉背后的内容。窗口级菜单仍裁剪应用外壳。菜单沿用项目现有的 Regular 面板和 Clear 高亮行搭配，这是项目的视觉取舍。失焦、桥接不可用或背景无法安全分离时恢复 Web 绘制。

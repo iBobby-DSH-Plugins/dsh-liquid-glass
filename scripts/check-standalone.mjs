@@ -990,7 +990,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover(null);
   await evaluate("fixture('chat-history').remove(); fixture('hero').closest('main').dataset.contentPhase = 'hero'");
   await evaluate(`
-    dock.insertAdjacentHTML('beforeend', '<div data-composer-card id="input-card" style="background:#322a40;--dsw-alias-button-info-fill:#feaade">' +
+    dock.insertAdjacentHTML('beforeend', '<div data-composer-card id="input-card" style="position:relative;background:linear-gradient(red,blue) #322a40;--dsw-alias-button-info-fill:#feaade">' +
       '<div class="_row_abc_1"><button id="composer-add" class="test_add" aria-haspopup="listbox">+</button><button id="model" aria-expanded="false">Model</button>' +
       '<button id="voice" data-state="recording">Mic</button><button id="send" class="test_primary" disabled>Send</button></div></div>');
   `);
@@ -1002,7 +1002,7 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await evaluate("fixture('composer-add').disabled = true");
   assert.ok(await evaluate("!web('composer-add') && !native('composer-add')"));
   await evaluate("fixture('composer-add').disabled = false");
-  await poll(() => evaluate("web('model') && !native('model')"), 'Opaque input card must not hide a native lens', chromium);
+  await poll(() => evaluate("web('model') && !native('model')"), 'Complex input background must keep Web fallback', chromium);
   await evaluate("fixture('model').setAttribute('aria-expanded', 'true')");
   await hover('voice');
   await nextPaint();
@@ -1012,6 +1012,21 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await nextPaint();
   assert.ok(await evaluate("web('model') && lit('model')"), 'Permission menu must retain its active background');
   assert.ok(await evaluate("!web('send') && !native('send')"));
+  await evaluate("fixture('input-card').style.background = '#322a40'");
+  await poll(() => evaluate("native('composer-add') && regularFrame('model') && fixture('input-card').dataset.dshLensLayer === 'card' && getComputedStyle(fixture('input-card'), '::before').backgroundColor === 'rgb(50, 42, 64)'"), 'Solid card must retain its fill around native controls', chromium);
+  await evaluate(`
+    fixture('input-card').insertAdjacentHTML('beforeend',
+      '<div data-composer-overlay><div id="commands" data-trigger-menu data-menu-material="translucent" ' +
+      'style="position:absolute;bottom:100%;left:0;width:200px;height:50px;z-index:10;--dsh-menu-anchor:--commands;--dsw-menu-surface-fill:#423857">' +
+      '<button id="command" role="option" aria-selected="true">Plan</button>' +
+      '<button id="command-next" role="option" aria-selected="false">Feedback</button></div></div>');
+    document.body.insertAdjacentHTML('beforeend','<div id="commands-base" data-menu-backing style="--dsh-menu-anchor:--commands"></div>');
+  `);
+  await poll(() => evaluate("regularFrame('commands') && native('command') && !native('command-next') && !document.querySelector('[data-dsh-native-menu-cutout]')"),
+    'An inline picker must expose native glass without clipping its own shell', chromium);
+  await evaluate("fixture('command').ariaSelected = 'false'; fixture('command-next').ariaSelected = 'true'");
+  await poll(() => evaluate("native('command-next') && !native('command')"), 'Inline glass must follow keyboard selection', chromium);
+  await evaluate("fixture('commands').remove(); fixture('commands-base').remove()");
   await evaluate("fixture('input-card').style.background = 'transparent'; fixture('send').disabled = false");
   await hover('model');
   await poll(() => evaluate("regularFrame('model') && !web('model')"), 'Transparent input should expose native Regular', chromium);

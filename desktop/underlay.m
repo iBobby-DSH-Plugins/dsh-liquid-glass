@@ -14,6 +14,7 @@
 
 @interface PilotClipView : NSView
 @property NSInteger glassLevel;
+@property NSView *backing;
 @property PilotHandoffView *handoff;
 @end
 
@@ -538,6 +539,22 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             if (!NSEqualRects(glass.frame, glassFrame)) glass.frame = glassFrame;
             CGFloat radius = [item[@"radius"] doubleValue];
             if (glass.cornerRadius != radius) glass.cornerRadius = radius;
+            // Recreate only the part of the editor fill sampled by this lens.
+            NSArray<NSNumber *> *fill = item[@"backing"];
+            if (fill) {
+                if (!clip.backing) {
+                    clip.backing = [[NSView alloc] initWithFrame:glassFrame];
+                    clip.backing.wantsLayer = YES;
+                    [clip addSubview:clip.backing positioned:NSWindowBelow relativeTo:glass];
+                }
+                clip.backing.frame = glassFrame;
+                clip.backing.layer.cornerRadius = radius;
+                clip.backing.layer.backgroundColor = [NSColor colorWithSRGBRed:fill[0].doubleValue / 255
+                    green:fill[1].doubleValue / 255 blue:fill[2].doubleValue / 255 alpha:fill[3].doubleValue / 255].CGColor;
+            } else if (clip.backing) {
+                [clip.backing removeFromSuperview];
+                clip.backing = nil;
+            }
             NSString *handoffPane = item[@"handoffPane"];
             id handoff = handoffPane && [keptImages containsObject:handoffPane] ? layer.handoffImages[handoffPane] : nil;
             if (clip.handoff || handoff) {

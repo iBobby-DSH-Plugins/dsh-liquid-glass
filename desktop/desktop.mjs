@@ -156,15 +156,15 @@ function update(event, requested, requestedPanes, geometryOnly = false) {
   const regions = requested.map(item => {
     const frame = geometry(item, false);
     const clip = geometry(item.clip);
-    const {tint, level = 0} = item;
+    const {tint, backing, level = 0} = item;
     if (typeof item.id !== 'string' || !/^region-[1-9][0-9]{0,8}$/.test(item.id) || ids.has(item.id)
         || !['clear', 'regular'].includes(item.style) || (!Number.isInteger(level) || level < 0 || level > 2)
-        || (tint !== undefined && (!Array.isArray(tint) || tint.length !== 4 ||
-          tint.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255)))
+        || [tint, backing].some(color => color !== undefined && (!Array.isArray(color) || color.length !== 4 ||
+          color.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255)))
         || !Number.isFinite(item.radius) || item.radius < 0) throw new Error('Invalid glass region');
     ids.add(item.id);
     return {id:item.id, ...frame, clip, style:item.style, level, dark:item.dark === true,
-      ...(tint ? {tint} : {}),
+      ...(tint ? {tint} : {}), ...(backing ? {backing} : {}),
       ...(item.sidebarHandoff === true && item.style === 'clear' && !tint ? {handoffPane: 'sidebar'} : {}),
       ...(item.chatHandoff === true && item.style === 'regular' && !tint ? {handoffPane: 'chat'} : {}),
       radius:Math.min(item.radius * zoom, frame.h / 2, frame.w / 2)};

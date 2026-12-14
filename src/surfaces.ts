@@ -77,8 +77,6 @@ const pluginCards = '[data-plugin-panel] :is([data-plugin-package], [data-plugin
 const pluginSwitch = `${pluginCards} button[role="switch"]:not(:disabled, [aria-disabled="true"])`;
 const portalMenu = ':is(body, body > [data-document-portal]) > [data-menu-material]:is([role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]), [data-model-menu]:is([role="menu"], [role="group"])):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
 
-// An inline menu lives inside the shell. The portal cutout would also
-// clip its options, so the shared menu material stays on the DOM backing.
 const triggerMenu = '[data-trigger-menu][data-menu-material]';
 const menuSurface = `:is(${portalMenu}, ${triggerMenu})`;
 
