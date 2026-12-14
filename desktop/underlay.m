@@ -21,7 +21,15 @@
 - (BOOL)isFlipped { return YES; }
 @end
 
+// Keep the same top-left coordinates as Chromium inside AppKit's container.
+@interface PilotGlassGroup : NSView
+@end
+@implementation PilotGlassGroup
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface PilotUnderlay : NSView
+@property NSGlassEffectContainerView *sidebarGlass;
 @property NSMutableDictionary<NSString *, NSView *> *images;
 @property NSMutableDictionary<NSString *, NSView *> *regions;
 @property NSMutableDictionary<NSString *, PilotClipView *> *clips;
@@ -79,6 +87,35 @@ static napi_value JsBoolean(napi_env env, BOOL result) {
 static NSRect Frame(NSDictionary *item) {
     return NSMakeRect([item[@"x"] doubleValue], [item[@"y"] doubleValue],
                       [item[@"w"] doubleValue], [item[@"h"] doubleValue]);
+}
+
+// Use the same rounded cutout as the Chromium shell. Menu items also
+// occupy level 2 but are Clear and must not punch a second hole.
+static void MaskMenus(PilotClipView *clip, NSRect lens, NSArray *regions) {
+    CGMutablePathRef path = NULL;
+    for (NSDictionary *menu in regions) {
+        if ([menu[@"level"] integerValue] != 2 || ![menu[@"style"] isEqualToString:@"regular"]) continue;
+        NSRect rect = Frame(menu);
+        if (!NSIntersectsRect(lens, rect)) continue;
+        if (!path) {
+            path = CGPathCreateMutable();
+            CGPathAddRect(path, NULL, clip.bounds);
+        }
+        rect = NSOffsetRect(rect, -clip.frame.origin.x, -clip.frame.origin.y);
+        CGFloat radius = [menu[@"radius"] doubleValue];
+        CGPathAddRoundedRect(path, NULL, rect, radius, radius);
+    }
+    if (!path) {
+        if (clip.layer.mask) clip.layer.mask = nil;
+        return;
+    }
+    clip.wantsLayer = YES;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = clip.bounds;
+    mask.fillRule = kCAFillRuleEvenOdd;
+    mask.path = path;
+    clip.layer.mask = mask;
+    CGPathRelease(path);
 }
 
 static NSImage *DecodeImage(napi_env env, napi_value images, uint32_t index) {
@@ -376,7 +413,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
         if (glassIndex == NSNotFound || glassIndex + 1 != webIndex) {
             [root addSubview:layer positioned:NSWindowBelow relativeTo:web];
         }
-        layer.frame = root.bounds;
+        if (!NSEqualRects(layer.frame, root.bounds)) layer.frame = root.bounds;
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -437,6 +474,17 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
             [keptImages addObject:key];
         }
 
+        // Batch similar navigation controls, keeping menus and overlapping
+        // reading surfaces in their own z-order. A nested action overlaps its
+        // row even at zero spacing, so only the base level joins the container.
+        if (!layer.sidebarGlass) {
+            layer.sidebarGlass = [[NSGlassEffectContainerView alloc] initWithFrame:layer.bounds];
+            layer.sidebarGlass.spacing = 0;
+            layer.sidebarGlass.contentView = [[PilotGlassGroup alloc] initWithFrame:layer.bounds];
+            [layer addSubview:layer.sidebarGlass];
+        }
+        if (!NSEqualRects(layer.sidebarGlass.frame, layer.bounds)) layer.sidebarGlass.frame = layer.bounds;
+        if (!NSEqualRects(layer.sidebarGlass.contentView.frame, layer.bounds)) layer.sidebarGlass.contentView.frame = layer.bounds;
         NSMutableSet *keptRegions = [NSMutableSet set];
         NSAppearance *light = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
         NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -458,18 +506,23 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                 glass = [[NSGlassEffectView alloc] initWithFrame:glassFrame];
                 glass.style = style;
                 [clip addSubview:glass];
+                layer.clips[key] = clip;
+                layer.regions[key] = glass;
+            }
+            BOOL grouped = [item[@"level"] integerValue] == 0 && [item[@"handoffPane"] isEqualToString:@"sidebar"];
+            NSView *group = grouped ? layer.sidebarGlass.contentView : layer;
+            if (clip.superview != group || clip.glassLevel != [item[@"level"] integerValue]) {
+                clip.glassLevel = [item[@"level"] integerValue];
                 // Keep menu surfaces above switch tracks and hovered rows.
                 PilotClipView *above = nil;
-                for (NSView *sibling in layer.subviews) {
+                for (NSView *sibling in group.subviews) {
                     if ([sibling isKindOfClass:PilotClipView.class] && ((PilotClipView *)sibling).glassLevel > clip.glassLevel) {
                         above = (PilotClipView *)sibling;
                         break;
                     }
                 }
-                if (above) [layer addSubview:clip positioned:NSWindowBelow relativeTo:above];
-                else [layer addSubview:clip];
-                layer.clips[key] = clip;
-                layer.regions[key] = glass;
+                if (above) [group addSubview:clip positioned:NSWindowBelow relativeTo:above];
+                else [group addSubview:clip];
             }
             if (glass.style != style) glass.style = style;
             NSArray<NSNumber *> *rgba = item[@"tint"];
@@ -479,6 +532,7 @@ static napi_value Apply(napi_env env, napi_callback_info info) {
                                                       alpha:rgba[3].doubleValue / 255] : nil;
             if (glass.tintColor != tint && ![glass.tintColor isEqual:tint]) glass.tintColor = tint;
             if (!NSEqualRects(clip.frame, clipFrame)) clip.frame = clipFrame;
+            if (clip.glassLevel == 0) MaskMenus(clip, Frame(item), regions);
             NSAppearance *appearance = [item[@"dark"] boolValue] ? dark : light;
             if (glass.appearance != appearance) glass.appearance = appearance;
             if (!NSEqualRects(glass.frame, glassFrame)) glass.frame = glassFrame;

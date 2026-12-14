@@ -6,6 +6,20 @@ const chat = '[data-conversation-region="chat"]';
 export const userBubble = `${chat} [data-message-bubble]`;
 const thinkingHeader = `${chat} [data-variant="think"][data-expanded] > [data-open] > [data-disclosure-header]`;
 const composer = `${chat} [data-composer-seat]`;
+// Only the InputBar row. Attachments, overlay actions and picker contents
+// have independent interaction and recording/error colors belong to their owner.
+const composerRow = `${composer} [data-composer-card] > ${hostClass('row')}`;
+const composerButton = `${composerRow} button:not(:disabled, [aria-disabled="true"], [aria-busy="true"], [hidden] *, [role="menu"] *, [role="listbox"] *, [role="dialog"] *, [data-state="recording"], [data-state="starting"], [data-state="transcribing"], [data-state$="error"])`;
+const composerTool = `${composerButton}:not(${hostClass('primary')})`;
+const addTrigger = `${hostClass('add')}[aria-haspopup="listbox"]`;
+const composerAdd = `${composerTool}${addTrigger}`;
+const otherComposerTool = `${composerTool}:not(:where(${addTrigger}))`;
+const composerPrimary = `${composerButton}${hostClass('primary')}`;
+// PermissionSelect exposes only the chevron class while its menu is open.
+const permissionOpen = `:has(> ${hostClass('chevronOpen')})`;
+// The command picker can remain visible with aria-expanded=false.
+const commandOpen = ':where([data-composer-card]:has([data-trigger-menu] [id^="dsh-slash-option-command-"]) button[aria-haspopup="listbox"])';
+const composerOpen = `${composerTool}:is([aria-expanded="true"], [aria-pressed="true"], ${permissionOpen}, ${commandOpen})`;
 const todo = 'section[data-testid="todo-panel"]';
 const goal = '[data-goal-bar] > div';
 const queue = '[data-queue-dock] > div';
@@ -39,7 +53,7 @@ const guideMenu = `${guide} [data-sidebar-right-guide-entry] button[aria-haspopu
 const guideCard = `${guide} :is([data-sidebar-right-guide-entry], button${hostClass('entry')}[aria-haspopup="menu"]):not(:disabled, [aria-disabled="true"], :has(button[aria-haspopup="menu"]:hover))`;
 const sidebarColumn = '[class$="_frame"] > [class$="_sidebarCol"]';
 const sidebarIconButton = `${sidebarColumn} ${iconButton}`;
-const otherIconButton = `${iconButton}:not(${sidebarColumn} *)`;
+const otherIconButton = `${iconButton}:not(${sidebarColumn} *, ${composerRow} *)`;
 const forgeHeader = 'header[data-window-drag]:has([data-conversation-header-corner]) button[data-forge-header]:not(:disabled, [aria-disabled="true"])';
 const headerAction = ':is([data-slot="conversation.session.header.actions"], [data-slot="conversation.session.header.utilities"]) :is(button, [role="button"]):not(:disabled, [aria-disabled="true"])';
 const forkAction = `${chat} [data-dfac-fork-row] :is(button.dfac-action, button[data-dfac-usage]):not(:disabled)`;
@@ -61,7 +75,12 @@ const addPlugin = `${addPluginGroup}:not(:has(button:disabled))`;
 const addPluginFace = `${addPlugin} button:is([class*="_addPrimary"], [class*="_addMore"])`;
 const pluginCards = '[data-plugin-panel] :is([data-plugin-package], [data-plugin-item])[class*="_cardLink"]';
 const pluginSwitch = `${pluginCards} button[role="switch"]:not(:disabled, [aria-disabled="true"])`;
-const menuSurface = 'body > [data-menu-material][role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
+const portalMenu = ':is(body, body > [data-document-portal]) > [data-menu-material]:is([role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]), [data-model-menu]:is([role="menu"], [role="group"])):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
+
+// An inline menu lives inside the shell. The portal cutout would also
+// clip its options, so the shared menu material stays on the DOM backing.
+const triggerMenu = '[data-trigger-menu][data-menu-material]';
+const menuSurface = `:is(${portalMenu}, ${triggerMenu})`;
 
 const sharedTargets = [
   glassTarget({selector: sidebarStart, pane: 'sidebar', compact: true, anchor: true}),
@@ -71,10 +90,13 @@ const sharedTargets = [
   glassTarget({selector: quoteBar, material: 'regular', transient: true}),
   // Keep the composer ahead of long history when Desktop reaches its frame limit.
   glassTarget({selector: `${dockCards}, ${sessionPanel}`, material: 'regular'}),
-  glassTarget({selector: `${thinkingHeader}, ${toBottom}`, material: 'regular', compact: true}),
-  glassTarget({selector: `${previewBadge}, ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true}),
+  glassTarget({selector: `${thinkingHeader}, ${toBottom}, ${composerOpen}:not(:where(${addTrigger}))`, material: 'regular', compact: true}),
+  glassTarget({selector: `${previewBadge}, :where(${composerAdd}), ${ratedTurn}, ${turnUsage}[aria-expanded="true"], ${heroRow} ${heroMenu}[aria-expanded="true"]`, compact: true}),
   glassTarget({selector: guideCard, material: 'regular', hover: true}),
   glassTarget({selector: guideMenu, compact: true, hover: true}),
+  glassTarget({selector: otherComposerTool, compact: true, material: 'regular', hover: true}),
+  glassTarget({selector: composerPrimary, compact: true, material: 'regular', hover: true,
+    tint: '--dsw-alias-button-info-fill'}),
   glassTarget({selector: chatControls, compact: true, hover: true}),
   glassTarget({selector: addPlugin, scope: 'plugins', material: 'regular',
     tint: '--dsw-alias-button-primary-fill'}),
@@ -131,7 +153,13 @@ const readingGlass = `:is(${quoteBar}, ${thinkingHeader}, ${toBottom}, ${dockCar
 // Companion controls are composed by the native segmented control and menu
 // adapters. Preserve their DOM hit targets and selection ink on handoff.
 const webTab = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]:not([data-dsh-native-segments]) > span[aria-hidden="true"]';
-const webMenuRow = `${menuSurface} button[role="menuitem"]:not([data-dsh-native-glass], :disabled, [aria-disabled="true"]):is(:hover, :focus-visible, ${hostClass('selectedFill')})`;
+const webMenuRow = `${menuSurface} button:not([data-dsh-native-glass], :disabled, [aria-disabled="true"]):is(
+  [role="menuitem"]:is(:hover, :focus-visible, ${hostClass('selectedFill')}),
+  [data-trigger-menu] [role="option"][aria-selected="true"],
+  [data-model-menu][role="group"] [role="menuitemradio"][data-highlighted],
+  [data-model-menu][role="menu"] [role="menuitemradio"]:is(:hover, :focus-visible)
+)`;
+const highlightedControls = `:is(${chatControls}, ${otherComposerTool})`;
 const surfaceStyles = `
 ${glassSurface(webTab, 'chat', 'clear', true)}
 ${glassSurface(webMenuRow, 'chat', 'clear', true)}
@@ -153,6 +181,14 @@ ${menuSurface}:not([data-dsh-native-glass]) {
   --dsh-glass-opacity: 88%;
 }
 
+${triggerMenu} > :first-child[aria-hidden="true"] {
+  --dsh-glass-filter: var(--dsh-reading-filter, blur(10px));
+}
+${triggerMenu} button[role="option"] {
+  /* A row must not inherit the full menu displacement map. */
+  --dsh-glass-filter: blur(6px);
+}
+
 /* The 0.3 content factory inserts a wrapper. The desktop bridge clears
    that wrapper, but the main conversation still paints its own opaque base. */
 [data-slot="main.conversation"] > [data-phase]:has(${chat}[data-dsh-native-wallpaper="chat"]) {
@@ -160,17 +196,22 @@ ${menuSurface}:not([data-dsh-native-glass]) {
 }
 /* Chromium clears native targets before AppKit paints. Keep feedback in the
    control's own layer, including when a menu takes the pointer away. */
-${guideCard}:hover:not([inert]),
-${chatControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+${guideCard}:hover:not([inert]), ${composerOpen}:not(:disabled),
+${highlightedControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 9%;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent),
     inset 0 0 0 64px color-mix(in srgb, currentColor var(--dsh-control-highlight), transparent) !important;
 }
-${chatControls}:is([aria-expanded="true"], [aria-pressed="true"]) {
+${composerOpen}:not(:disabled), ${highlightedControls}:is([aria-expanded="true"], [aria-pressed="true"]) {
   --dsh-control-highlight: 16%;
 }
-${guideCard}:active, ${chatControls}:active {
+${guideCard}:active, ${highlightedControls}:active {
   --dsh-control-highlight: 21%;
+}
+${composerPrimary}:hover {
+  --dsh-glass-fill: var(--dsw-alias-button-info-hover, var(--dsw-alias-button-info-fill));
+  --dsh-glass-opacity: 84%;
+  --dsh-glass-fallback: var(--dsw-alias-button-info-fill);
 }
 /* Tint the Web fallback so compact controls stay visible on a flat backdrop. */
 ${guideMenu}:hover, ${guideMenu}[aria-expanded="true"],
@@ -297,9 +338,25 @@ ${updateButton} {
   position: relative;
   z-index: 2;
 }
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  /* Keep the fill inside the circle and below the glyph on both renderers. */
+  ${composerAdd} {
+    --dsh-add-light: 12%;
+    --dsh-glass-edge-shadow: inset 0 0 0 64px rgb(255 255 255 / var(--dsh-add-light)), inset 0 0 0 1px;
+  }
+  ${composerAdd}[data-dsh-native-glass] {
+    box-shadow: var(--dsh-glass-edge-shadow) color-mix(in srgb, currentColor 14%, transparent) !important;
+  }
+  ${composerAdd}:is(:hover, :focus-visible) { --dsh-add-light: 20%; }
+  ${composerAdd}:is([aria-expanded="true"], ${commandOpen}, :active) { --dsh-add-light: 24%; }
+}
 @media (hover: hover) {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      /* AppKit owns the permanent lens. Overlay a highlight without replacing it. */
+      ${sidebarStart}[data-dsh-native-glass]:not(:disabled, [aria-disabled="true"]):hover {
+        box-shadow: inset 0 0 0 64px rgb(255 255 255 / 6%) !important;
+      }
       ${sidebarStart}:not(:disabled, [aria-disabled="true"], [data-dsh-native-glass]):hover {
         background-color: color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), rgb(255 255 255 / 6%)) !important;
       }

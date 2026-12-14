@@ -1,16 +1,18 @@
 import React, {useEffect, useId, useState} from 'react';
 import {createDisplacementMap, lensAttributes, RefractionFilters, type Lens} from './glass-refraction';
+import {trackHistoryVisibility} from './history-visibility';
 import type {WebTarget} from './glass-surface';
 
 const targetContext = '[data-slot="sidebar"], [data-conversation-region="chat"], header[data-window-drag]';
-const targetStructure = '[data-slot="sidebar"], [data-conversation-region], header[data-window-drag], [data-conversation-header-corner], [class*="_newSessionLabel"]';
+const targetStructure = '[data-trigger-menu], [data-chat-node-key], [data-slot="sidebar"], [data-conversation-region], header[data-window-drag], [data-conversation-header-corner], [class*="_newSessionLabel"]';
 const contextAttributes = ['data-slot', 'data-conversation-region', 'data-window-drag', 'data-conversation-header-corner'];
 const targetAttributes = [
-  ...contextAttributes,
+  ...contextAttributes, 'data-animating', 'data-dragging',
   'class', 'role', 'disabled', 'href', 'aria-current', 'aria-expanded', 'aria-selected', 'aria-label',
   'aria-disabled', 'aria-haspopup', 'aria-pressed', 'data-row-key', 'data-message-bubble',
   'data-variant', 'data-expanded', 'data-open', 'data-disclosure-header',
-  'data-composer-seat', 'data-testid', 'data-goal-bar', 'data-queue-dock',
+  'hidden', 'data-chat-motion', 'data-chat-node-key', 'data-turn-process-member',
+  'data-composer-seat', 'data-composer-card', 'data-state', 'aria-busy', 'data-testid', 'data-goal-bar', 'data-queue-dock',
   'data-session-panel', 'data-session-panel-motion',
   'aria-checked', 'data-menu-phase', 'data-anchor-side', 'data-submenu-layout', 'aria-hidden',
   'data-turn-tail', 'data-clock', 'data-active', 'data-unavailable',
@@ -24,6 +26,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
 
   useEffect(() => {
     if (!CSS.supports('backdrop-filter', 'url(#dsh-lens)')) return;
+    const history = trackHistoryVisibility();
     const fixed = targets.filter(target => !target.hover);
     const hover = matchMedia('(hover: hover)').matches ? targets.filter(target => target.hover) : [];
     const fixedSelector = fixed.map(target => target.selector).join(', ');
@@ -33,6 +36,8 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
     const dirty = new Set<Element>();
     const assignments = new Map<Element, Lens>();
     const maps = new Map<string, Lens>();
+    const moving = new Map<Element, string>();
+    let motionId = 0;
     let active = new Set<Lens>();
     let pointer: Element | null = Array.from(document.querySelectorAll(':hover')).at(-1) ?? null;
     let frame = 0;
@@ -104,6 +109,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       frame = 0;
       if (rescan) {
         rescan = false;
+        history.sync();
         syncFixed();
       }
       syncHover();
@@ -112,6 +118,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         if (!target || !element.isConnected) {
           element.removeAttribute(lensAttributes.sidebar);
           element.removeAttribute(lensAttributes.chat);
+          moving.delete(element);
           assignments.delete(element);
           continue;
         }
@@ -122,9 +129,23 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         const height = Math.round(bounds.height);
         if (!width || !height) {
           element.removeAttribute(attribute);
+          moving.delete(element);
           assignments.delete(element);
           continue;
         }
+        // Reuse the bitmap, not the SVG viewport. Percentages on feImage
+        // resolve against the outer viewport in Chromium. Give independently
+        // resizing controls separate dimensions even if they shared a lens.
+        const previous = assignments.get(element);
+        if (previous?.material === material && element.closest('[class$="_frame"]:is([data-animating], [data-dragging])')) {
+          if (previous.width === width && previous.height === height) continue;
+          const id = moving.get(element) ?? `${prefix}-${material}-motion-${++motionId}`;
+          moving.set(element, id);
+          assignments.set(element, {...previous, id, width, height});
+          if (previous.id !== id) element.setAttribute(attribute, id);
+          continue;
+        }
+        moving.delete(element);
         const corner = getComputedStyle(element).borderTopLeftRadius;
         const parsedRadius = parseFloat(corner) || 0;
         const radius = Math.round(Math.min(corner.endsWith('%') ? parsedRadius * Math.min(width, height) / 100 : parsedRadius,
@@ -179,6 +200,13 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
     const changes = new MutationObserver(records => {
       for (const record of records) {
         if (!(record.target instanceof HTMLElement)) continue;
+        if (record.attributeName === 'data-animating' || record.attributeName === 'data-dragging') {
+          if (record.target.matches('[class$="_frame"]')) {
+            for (const element of moving.keys()) dirty.add(element);
+            schedule();
+          }
+          continue;
+        }
         const inContext = Boolean(record.target.closest(targetContext));
         const relevant = record.type === 'attributes'
           ? inContext || observed.has(record.target) || record.target.matches(structure) || contextAttributes.includes(record.attributeName ?? '')
@@ -202,6 +230,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       document.removeEventListener('focusin', syncFocus);
       document.removeEventListener('focusout', syncFocus);
       changes.disconnect();
+      history.dispose();
       intersections.disconnect();
       resize.disconnect();
       cancelAnimationFrame(frame);

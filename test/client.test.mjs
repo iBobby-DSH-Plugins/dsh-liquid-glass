@@ -102,7 +102,7 @@ test('Client pairs native targets with Web fallback and preserves independent ma
       assert.equal(matching[0].hover, undefined, marker);
     }
     for (const target of targets.slice(0, -1)) {
-      const regular = target.scope === 'plugins' || target === quote ||
+      const regular = target.scope === 'plugins' || target === quote || target.selector.startsWith('[data-conversation-region="chat"] [data-composer-seat] [data-composer-card]') ||
         target.selector.includes('[data-sidebar-right-guide] :is(') || readingSurfaces.some(marker => target.selector.includes(marker));
       assert.equal(target.material, regular ? 'regular' : 'clear');
     }

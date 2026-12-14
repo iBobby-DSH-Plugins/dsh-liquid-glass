@@ -97,7 +97,7 @@ export function createDisplacementMap(width: number, height: number, radius: num
 
 export function RefractionFilters({lenses}: {lenses: Lens[]}) {
   if (!lenses.length) return null;
-  return <svg aria-hidden="true" width="0" height="0" style={{position: 'absolute'}}>
+  return <svg data-dsh-refraction="" aria-hidden="true" width="0" height="0" style={{position: 'absolute'}}>
     <defs>
       {lenses.some(lens => lens.material === 'clear') && <filter id={lightClearToneId} colorInterpolationFilters="sRGB">
         <feComponentTransfer>

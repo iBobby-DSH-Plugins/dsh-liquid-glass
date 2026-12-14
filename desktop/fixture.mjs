@@ -55,6 +55,11 @@ export async function initializeFixture() {
             contextWindow: 32768
             maxTokens: 4096
             input: [text]
+${Array.from({length: 16}, (_, i) => `          - id: glass-pilot-${i + 1}
+            name: Local Glass Pilot ${i + 1}
+            contextWindow: 32768
+            maxTokens: 4096
+            input: [text]`).join('\n')}
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'
   config:

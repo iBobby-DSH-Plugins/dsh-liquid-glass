@@ -18,7 +18,7 @@
   };
   const menuCutoutAttribute = 'data-dsh-native-menu-cutout';
   const shellSelector = '[class$="_frame"]:has(> [class$="_sidebarCol"], > [class$="_centerCol"])';
-  const menuSurfaceSelector = '[data-menu-material][role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
+  const menuSurfaceSelector = ':is(body, body > [data-document-portal]) > [data-menu-material]:is([role="menu"]:is([data-anchor-side], [data-submenu-layout="side"]), [data-model-menu]:is([role="menu"], [role="group"])):not([aria-hidden="true"], [data-menu-phase="dismiss"], [data-menu-phase="replace"])';
   const menuItemSelector = 'button[role="menuitem"]:not(:disabled, [aria-disabled="true"])';
   const menuSelectedFill = '[class~="selectedFill"], [class$="_selectedFill"], [class*="_selectedFill "], [class^="_selectedFill_"], [class*=" _selectedFill_"]';
   const menuDanger = '[class~="danger"], [class$="_danger"], [class*="_danger "], [class^="_danger_"], [class*=" _danger_"]';
@@ -94,7 +94,7 @@
     [data-dsh-native-menu-backing],
     [data-dsh-native-glass][data-menu-material] > :first-child[aria-hidden="true"] { visibility: hidden !important; }
     body [data-dsh-native-glass][data-menu-material] { background: transparent !important; }
-    body [data-dsh-native-glass][data-menu-material] button[role="menuitem"][data-dsh-native-glass] {
+    body [data-dsh-native-glass][data-menu-material] button:is([role="menuitem"], [role="menuitemradio"])[data-dsh-native-glass] {
       background: transparent !important;
     }
     [data-dsh-native-menu-cutout] { clip-path: var(--dsh-native-menu-cutout); }
@@ -125,6 +125,7 @@
   let chatViewport = '';
   let pointerPosition;
   let pointerUpdateQueued = false;
+  let hoverRevision = 0;
   let nativeTabs = null;
   let nativeMenus = null;
   let installedWithoutPanes = false;
@@ -132,6 +133,11 @@
   let resolutionQuery;
   let observedPixelRatio;
   const resize = new ResizeObserver(schedule);
+  let motionLayout;
+  function movingLayout() {
+    return motionLayout?.isConnected &&
+      (motionLayout.hasAttribute('data-animating') || motionLayout.hasAttribute('data-dragging'));
+  }
   resize.observe(document.body);
   const chatResize = new ResizeObserver(() => {
     // The new chat bounds are available now. Waiting for another animation
@@ -240,6 +246,7 @@
   }
 
   function updatePointer() {
+    hoverRevision++;
     if (!shouldUseNative() || !hoverMedia.matches || pointerUpdateQueued) return;
     if (!nativeMenus && !installedPanes.size) {
       queueUpdate();
@@ -357,6 +364,9 @@
       }
       Object.assign(group, {root, elements, indices});
     }
+    // The intersection observer keeps membership current while tracks move.
+    // Avoid measuring ten offscreen neighbours per rule on each resize.
+    if (movingLayout()) return group.visible;
     const positions = new Set();
     for (const element of group.visible) {
       const i = group.indices.get(element);
@@ -443,10 +453,18 @@
     return result;
   }
 
-  function visibleFrame(element, id, pane, material, tint, clipTop = 0, clipBottom = innerHeight) {
+  // A grid track transition resizes the layout, without transforming its
+  // descendants. Keep the existing glass attached while its bounds move.
+  function unstableAncestor(element) {
+    const moving = element.closest('[data-animating], [data-dragging]');
+    return moving && !moving.matches(shellSelector);
+  }
+
+  function visibleFrame(element, id, pane, material, tint, clipTop = 0, clipBottom = innerHeight, portals = []) {
     const rect = element.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
-    if (element.closest('[data-animating], [data-dragging]')) return;
+    if (rect.right <= 0 || rect.bottom <= clipTop || rect.left >= innerWidth || rect.top >= clipBottom ||
+        unstableAncestor(element)) return;
     const css = getComputedStyle(element);
     if (css.visibility !== 'visible' || Number(css.opacity) === 0) return;
     let left = 0, top = Math.max(0, clipTop), right = innerWidth, bottom = Math.min(innerHeight, clipBottom);
@@ -456,6 +474,10 @@
       if (parent.getAnimations().some(animation => animation.playState === 'running' &&
           animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'translate' in frame || 'opacity' in frame))) return;
       const css = getComputedStyle(parent);
+      // The input card paints above AppKit. Keep Web refraction when its
+      // backing hides the lens, without clearing the editor or draft behind it.
+      if (parent.hasAttribute('data-composer-card') &&
+          (css.backgroundImage !== 'none' || colorComponents(css.backgroundColor)?.[3] === 255)) return;
       const clipX = /hidden|clip|auto|scroll/.test(css.overflowX);
       const clipY = /hidden|clip|auto|scroll/.test(css.overflowY);
       if (!clipX && !clipY) continue;
@@ -483,7 +505,12 @@
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
     if (css.pointerEvents !== 'none') {
       const middle = document.elementFromPoint((visibleLeft + visibleRight) / 2, (visibleTop + visibleBottom) / 2);
-      if (!middle || !element.contains(middle)) return;
+      if (!middle || !element.contains(middle)) {
+        // An admitted portal may cover the centre, but never the pointer
+        // that selected the exposed portion of this control.
+        if (!pointerPosition || !portals.some(menu => menu.element.contains(middle)) ||
+            !element.contains(document.elementFromPoint(...pointerPosition))) return;
+      }
     }
     const rgba = tint && tintComponents(css, tint);
     if (tint && !rgba) return;
@@ -538,7 +565,7 @@
   }
 
   function describeMenus(rule) {
-    const candidates = Array.from(document.body.querySelectorAll(`:scope > ${menuSurfaceSelector}`));
+    const candidates = Array.from(document.body.querySelectorAll(menuSurfaceSelector));
     if (!candidates.length) return {items: []};
     const shell = document.querySelector(shellSelector);
     if (!shell) return {items: []};
@@ -547,6 +574,7 @@
       element => [element.style.getPropertyValue('--dsh-menu-anchor'), element]));
     const items = [];
     for (const element of candidates) {
+      if (element.parentElement !== document.body && getComputedStyle(element.parentElement).display !== 'contents') continue;
       const anchor = element.style.getPropertyValue('--dsh-menu-anchor');
       const backing = anchor && backings.get(anchor);
       if (!backing) continue;
@@ -585,7 +613,14 @@
 
   function describeMenuRows({element: menu, frame: surface}) {
     const active = hoverMedia.matches ? ':focus-visible, :hover' : ':focus-visible';
-    const rows = menu.querySelectorAll(`${menuItemSelector}:is(${active}, ${menuSelectedFill})`);
+    const selectors = [`${menuItemSelector}:is(${active}, ${menuSelectedFill})`];
+    if (menu.hasAttribute('data-model-menu')) {
+      // The searchable list keeps focus on the input. Follow DSH's active
+      // option so a stationary pointer cannot light a second row.
+      const state = menu.role === 'group' ? '[data-highlighted]' : `:is(${active})`;
+      selectors.push(`button[role="menuitemradio"]:not(:disabled, [aria-disabled="true"])${state}`);
+    }
+    const rows = menu.querySelectorAll(selectors.join(', '));
     const regions = [];
     for (const element of rows) {
       if (element.closest('[data-menu-material]') !== menu) continue;
@@ -632,7 +667,7 @@
           css.opacity !== '1' || css.mixBlendMode !== 'normal' || css.position === 'fixed') return;
       if (css.backgroundColor !== 'rgba(0, 0, 0, 0)' || node.hasAttribute('data-dsh-native-fill')) fills.push(node);
     }
-    if (!branch || branch.closest('[data-animating], [data-dragging]')) return;
+    if (!branch || unstableAncestor(branch)) return;
     const column = branch;
     const viewport = shell.getBoundingClientRect();
     // A full-window layer can extend outside its layout track. Only suppress
@@ -924,11 +959,13 @@
       chatResize.disconnect();
       if (chat) chatResize.observe(chat);
       observedChat = chat;
+      motionLayout = chat?.closest(shellSelector);
     }
     const pluginPanel = roots.get('plugins');
     const pluginBar = pluginPanel?.querySelector(pluginBarSelector);
     const stickyHeader = pluginPanel?.querySelector(stickyPluginHeaderSelector)?.getBoundingClientRect();
     const stickyBottom = pluginBar?.parentElement.scrollTop > 0 ? stickyHeader?.bottom ?? 0 : 0;
+    const revision = hoverRevision;
     const hovered = allowNative ? hoveredElements() : [];
     const entries = new Map();
     const activeChatRules = new Set();
@@ -944,8 +981,14 @@
         if (pane === 'sidebar' && hoverMedia.matches && roots.has('sidebar')) {
           candidates = roots.get('sidebar').querySelectorAll(`:is(${selector}):hover`);
         }
-      } else if (transient || scope || pane === 'sidebar') {
-        candidates = document.querySelectorAll(selector);
+      } else if (scope || pane === 'sidebar') {
+        // Navigation and plugin controls cannot be in the transcript.
+        // In particular, avoid matching their :has() rules over long tables.
+        const owner = roots.get(scope ?? pane);
+        if (!owner) continue;
+        candidates = owner.querySelectorAll(selector);
+      } else if (transient) {
+        candidates = (chat ?? document).querySelectorAll(selector);
       } else {
         activeChatRules.add(selector);
         candidates = chatWindow(document.body, selector);
@@ -990,23 +1033,27 @@
     // A long history must not consume the frame budget before the pointer.
     const coveredColumns = [...entries.values()].flatMap(entry => entry.covered ?? []);
     const ordered = [...entries].sort(([,a], [,b]) => Number(!!b.hover) - Number(!!a.hover));
-    for (const [id, {element, pane, material, tint}] of ordered) {
+    for (const [id, {element, pane, material, tint, hover}] of ordered) {
       if (frames.length === 20) break;
       if (pane === 'menu' || coveredColumns.some(node => node.contains(element))) continue;
       if (!paneIds.has(pane === 'plugins' ? 'center' : pane)) continue;
+      // Native menu surfaces mask the covered part of an ordinary hover
+      // lens. Preserve conservative occlusion for persistent content.
+      const underMenu = hover && pane.startsWith('surface-');
       let bounds;
       if (pane === 'chat' && chatGeometry.has(element)) bounds = chatGeometry.get(element);
       else {
         const inToolbar = pane === 'plugins' && pluginBar?.contains(element);
         const clipTop = inToolbar ? stickyHeader?.top : pane === 'plugins' ? stickyBottom : 0;
         const clipBottom = inToolbar ? stickyHeader?.bottom : undefined;
-        bounds = visibleFrame(element, id, pane, material, tint, clipTop, clipBottom);
+        bounds = visibleFrame(element, id, pane, material, tint, clipTop, clipBottom, underMenu ? menus : []);
         if (pane === 'chat') chatGeometry.set(element, bounds);
       }
-      if (!bounds || (menus.length && overlapsAnyMenu({
+      if (!bounds || (!underMenu && menus.length && overlapsAnyMenu({
         left: bounds.x, top: bounds.y, right: bounds.x + bounds.w, bottom: bounds.y + bounds.h,
       }, menus))) continue;
-      if (pane === 'plugins' && element.matches('[role="switch"]')) bounds.level = 1;
+      if ((pane === 'plugins' && element.matches('[role="switch"]')) ||
+          (pane === 'sidebar' && element.matches('[data-row-key] button'))) bounds.level = 1;
       frames.push(bounds);
     }
     const backdrop = paneSignature(specs);
@@ -1030,8 +1077,13 @@
       const remaining = marked.filter(([element, attribute]) =>
         ((attribute === 'data-dsh-native-covered' || attribute === 'data-dsh-native-fill') && owners.has(element)) ||
         marks.some(([nextElement, nextAttribute]) => element === nextElement && attribute === nextAttribute));
+      const retainedColumns = [...owners].filter(node => node.parentElement?.matches(shellSelector) &&
+        installedPanes.has(surfaceIds.get(node)) && paneIds.has(surfaceIds.get(node)));
       const retiring = marked.some(([node, attr]) => attr === 'data-dsh-native-fill' &&
-        surfaceIds.has(node) && !roots.has(surfaceIds.get(node)) && !owners.has(node));
+        surfaceIds.has(node) && !roots.has(surfaceIds.get(node)) && !owners.has(node) &&
+        // A nested button backing can retire immediately when its opaque
+        // column stays attached. Waiting here leaves the old lens for two paints.
+        !retainedColumns.some(column => column !== node && column.contains(node)));
       markPanes(remaining);
       if (retiring) {
         // sendSync updates AppKit before Chromium presents this DOM change.
@@ -1133,7 +1185,7 @@
           return;
         }
       }
-      if (version !== presentationVersion || (dirty && !reuse)) {
+      if (version !== presentationVersion || revision !== hoverRevision || (dirty && !reuse)) {
         dirty = true;
         previous = '';
         return;
@@ -1177,7 +1229,13 @@
       await bridge.show([], []).catch(() => {});
     } finally {
       pending = false;
-      if (dirty) { dirty = false; schedule(); }
+      if (dirty) {
+        dirty = false;
+        if (revision !== hoverRevision && shouldUseNative()) {
+          chatGeometry = new WeakMap();
+          queueMicrotask(update);
+        } else schedule();
+      }
     }
   }
 
@@ -1264,10 +1322,12 @@
       presentationChanged();
       return;
     }
-    const relevant = records.filter(record => !effectAttributes.has(record.attributeName));
+    const relevant = records.filter(record => !effectAttributes.has(record.attributeName) &&
+      !record.target.parentElement?.closest('svg[data-dsh-refraction]') &&
+      !record.target.matches?.('svg[data-dsh-refraction]'));
     if (!targets.length || !relevant.length) return;
     if (nativeMenus && (!nativeMenus.shell.isConnected || nativeMenus.items.some(({element, backing}) =>
-      element.parentElement !== document.body || !element.matches(menuSurfaceSelector) || !backing.isConnected))) {
+      !element.matches(menuSurfaceSelector) || !backing.isConnected))) {
       // DSH can remove or hide its portal before the next geometry update.
       // Restore paint in the same DOM turn so its old hole cannot flash.
       synchronizeDecoration(new Set([...decorated].filter(element =>
@@ -1276,7 +1336,12 @@
     }
     if (relevant.some(record => record.type === 'childList' || record.attributeName === 'data-natural')) syncPluginListInset();
     const sidebar = document.querySelector(paneSelectors.sidebar);
-    if (sidebar && relevant.every(record => sidebar.contains(record.target))) {
+    if (movingLayout() && observedChat?.isConnected && relevant.every(record =>
+        !observedChat.contains(record.target) || record.type === 'characterData' ||
+        (record.type === 'attributes' && record.attributeName === 'style'))) {
+      // Geometry is still measured. Membership is reconciled at track end.
+      schedule();
+    } else if (sidebar && relevant.every(record => sidebar.contains(record.target))) {
       queueUpdate();
     } else {
       refreshChatMembers = true;

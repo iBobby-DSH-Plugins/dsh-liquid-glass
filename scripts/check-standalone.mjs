@@ -203,13 +203,29 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   assert.ok(await evaluate("handoffs.every(([event, , wallpaper]) => event !== 'web' || !wallpaper)"),
     'The sidebar must never suppress Web wallpaper while its primary control is still waiting for glass');
   assert.equal(await evaluate('webGlass() || webWallpaper()'), false, 'The Web button and wallpaper must yield to AppKit');
+  const startPoint = await evaluate('button.getBoundingClientRect().toJSON()');
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: startPoint.x + 5, y: startPoint.y + 5});
+  assert.ok(await evaluate("glass() && getComputedStyle(button).boxShadow.includes('inset')"),
+    'New session must brighten without losing its native lens');
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
+  assert.ok(await evaluate("glass() && !getComputedStyle(button).boxShadow.includes('inset')"));
   assert.deepEqual(await evaluate('sidebarUploads'), [true], 'The dark themed sidebar must stage its transition bitmap with the wallpaper');
   await evaluate(`
     calls.length = 0;
     chatWidths.length = 0;
+    const layoutFrame = warmChat.closest('.test_frame');
+    layoutFrame.setAttribute('data-animating', 'true');
+    const lostGlass = [];
+    const watchGlass = new MutationObserver(changes => lostGlass.push(...changes));
+    for (const node of [button, warmBubble]) watchGlass.observe(node, {attributeFilter:['data-dsh-native-glass']});
     warmChat.closest('.warm_centerCol').style.width = '140px';
   `);
   await poll(() => evaluate('chatWidths.at(-1) === 140'), 'Native chat backdrop did not follow the final width', chromium);
+  assert.ok(await evaluate(`(() => {
+    watchGlass.disconnect();
+    layoutFrame.removeAttribute('data-animating');
+    return !lostGlass.length && glass() && warmBubble.hasAttribute('data-dsh-native-glass');
+  })()`), 'Grid transitions must not detach and reinstall visible glass');
   assert.ok(await evaluate('chatWidths.some(width => width > 140 && width < 360)'),
     'Native chat backdrop must follow intermediate layout widths');
   assert.ok(await evaluate("!calls.includes('upload') && warmChat.dataset.dshNativeWallpaper === 'chat'"),
@@ -389,6 +405,52 @@ async function checkStandardMenus(cdp, evaluate, chromium) {
   await evaluate('parentMenu.element.remove(); parentMenu.backing.remove()');
   await poll(() => evaluate(`menuFrame().length === 0 && !shell.hasAttribute('data-dsh-native-menu-cutout')`),
     'Closing the last menu must remove its cutout and native frame', chromium);
+  await evaluate(`
+    const portal = document.createElement('div');
+    portal.dataset.documentPortal = '';
+    portal.style.display = 'contents';
+    document.body.append(portal);
+    const modelPicker = openMenu('model-picker', 100, 100, 'custom');
+    modelPicker.element.dataset.modelMenu = '';
+    portal.append(modelPicker.element);
+  `);
+  await poll(() => evaluate('menuNative(modelPicker) && menuFrame().length === 1'), 'Missing model menu glass', chromium);
+  await evaluate("modelPicker.element.role = 'group'; modelPicker.element.style.height = '124px'");
+  await poll(() => evaluate('menuNative(modelPicker) && menuFrame()[0]?.h === 124'), 'Model list must resize the native lens', chromium);
+  await evaluate(`
+    const [chosenModel, activeModel, unavailableModel] = modelPicker.element.querySelectorAll('button');
+    for (const item of [chosenModel, activeModel, unavailableModel]) item.role = 'menuitemradio';
+    chosenModel.setAttribute('aria-checked', 'true');
+    activeModel.dataset.highlighted = '';
+    unavailableModel.dataset.highlighted = '';
+  `);
+  await cdp.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 135, y: 109});
+  await poll(() => evaluate('nativeRow(activeModel) && !nativeRow(chosenModel) && rowFrames().length === 1'),
+    'The active model must win over the checked and hovered row', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate("stockMenu(modelPicker) && getComputedStyle(modelPicker.element.firstChild).backgroundImage.includes('radial-gradient')"),
+    'Model list must fall back to Web glass', chromium);
+  await evaluate(`const webOption = item => getComputedStyle(item).backgroundImage.includes('radial-gradient')`);
+  assert.ok(await evaluate('webOption(activeModel) && !webOption(chosenModel) && !webOption(unavailableModel)'));
+  await evaluate("modelPicker.element.role = 'menu'; delete activeModel.dataset.highlighted");
+  assert.ok(await evaluate('webOption(chosenModel) && !webOption(activeModel)'), 'Effort options track hover');
+  await evaluate('focus(true)');
+  await poll(() => evaluate('nativeRow(chosenModel) && rowFrames().length === 1'), 'Effort options need native hover', chromium);
+  await evaluate('portal.remove(); modelPicker.backing.remove()');
+  await evaluate(`
+    const inlineMenu = openMenu('commands', 100, 100, 'custom');
+    inlineMenu.element.removeAttribute('role');
+    inlineMenu.element.dataset.triggerMenu = '';
+    shell.append(inlineMenu.element);
+    const [firstCommand, nextCommand] = inlineMenu.element.querySelectorAll('button');
+    firstCommand.role = nextCommand.role = 'option';
+    firstCommand.setAttribute('aria-selected', 'true');
+  `);
+  await poll(() => evaluate("stockMenu(inlineMenu) && webOption(inlineMenu.element.firstChild) && webOption(firstCommand) && !webOption(nextCommand)"),
+    'Inline commands need a readable menu and one active lens without a shell cutout', chromium);
+  await evaluate("firstCommand.setAttribute('aria-selected','false'); nextCommand.setAttribute('aria-selected','true')");
+  assert.ok(await evaluate('!webOption(firstCommand) && webOption(nextCommand)'), 'Glass follows the active command');
+  await evaluate('inlineMenu.element.remove(); inlineMenu.backing.remove()');
   console.log('Verified shared Menu geometry, palette, child menus, cleanup and stock fallback.');
 }
 
@@ -783,6 +845,30 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await poll(() => evaluate("native('shell') && !native('guide-terminal') && !web('guide-terminal') && !lit('guide-terminal')"),
     'Returning to the open picker must release the parent lens', chromium);
   await evaluate("fixture('shell').setAttribute('aria-expanded', 'false')");
+  await hover('launch');
+  assert.ok(await evaluate("native('guide-terminal') && !native('shell')"),
+    'Returning from the nested picker must switch glass in the input turn');
+  await evaluate(`
+    const picker = document.createElement('div');
+    const backingPicker = document.createElement('div');
+    const launchRect = fixture('launch').getBoundingClientRect();
+    picker.setAttribute('role','menu');
+    picker.dataset.menuMaterial = 'translucent';
+    picker.dataset.anchorSide = 'bottom';
+    picker.style.cssText = 'position:fixed;z-index:100;width:42px;height:32px;--dsh-menu-anchor:--picker;--dsw-menu-surface-fill:#423857;left:' +
+      (launchRect.left - 32) + 'px;top:' + launchRect.top + 'px';
+    backingPicker.dataset.menuBacking = '';
+    backingPicker.style.setProperty('--dsh-menu-anchor','--picker');
+    document.body.append(picker,backingPicker);
+  `);
+  await poll(() => evaluate("picker.hasAttribute('data-dsh-native-glass') && regularFrame('guide-terminal')"),
+    'A partially covered guide card must stay Regular behind the open picker', chromium);
+  for (const id of ['guide-files','launch','guide-files','launch']) {
+    await hover(id);
+    assert.ok(await evaluate(`native('${id === 'launch' ? 'guide-terminal' : 'guide-files'}') &&
+      !native('${id === 'launch' ? 'guide-files' : 'guide-terminal'}')`), 'Guide hover must move in the input turn');
+  }
+  await evaluate('picker.remove(); backingPicker.remove()');
   await hover('dock-fullscreen');
   await poll(() => evaluate("native('dock-fullscreen') && !web('dock-fullscreen')"), 'Fullscreen must use AppKit', chromium);
   for (const id of ['dock-icon', 'dock-add']) {
@@ -820,6 +906,32 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await hover('workspace');
   await poll(() => evaluate("native('workspace') && !native('usage')"),
     'Moving from usage to the workspace must switch native hover glass', chromium);
+  await evaluate(`
+    const actions = document.createElement('span');
+    actions.innerHTML = '<button id="row-menu" data-context-menu-trigger aria-expanded="false">...</button>' +
+      '<button id="row-add" class="test_iconButton">+</button>';
+    fixture('workspace').replaceChildren(...fixture('workspace').querySelectorAll('span'), actions);
+    const sidebarLevel = (id, level) => {
+      const rect = fixture(id).getBoundingClientRect();
+      return native(id) && nativeFrames.some(f => f.sidebarHandoff && (f.level ?? 0) === level &&
+        f.x === rect.x && f.y === rect.y && f.w === rect.width);
+    };
+  `);
+  for (const id of ['row-menu', 'row-add']) {
+    await hover(id);
+    await poll(() => evaluate(`sidebarLevel('workspace', 0) && sidebarLevel('${id}', 1)`),
+      'Nested actions must stay above the grouped workspace lens', chromium);
+  }
+  await evaluate("fixture('current').append(actions)");
+  await hover('row-menu');
+  await poll(() => evaluate("sidebarLevel('current', 0) && sidebarLevel('row-menu', 1) && !native('row-add')"),
+    'Only the hovered action should have a second lens on the selected session', chromium);
+  await evaluate('focus(false)');
+  await poll(() => evaluate("web('row-menu') && web('current') && !native('row-menu')"),
+    'Nested actions must retain Web fallback', chromium);
+  await evaluate("actions.remove(); fixture('workspace').append(' Workspace'); focus(true)");
+  await hover('workspace');
+  await poll(() => evaluate("native('workspace')"), 'Workspace glass must recover on focus', chromium);
   // Control CSS hover independently of the position reported to the renderer.
   await forceHover('#workspace', true);
   await hover(null);
@@ -877,6 +989,38 @@ async function checkInteractiveSurfaces(cdp, evaluate, chromium) {
   await evaluate('focus(true)');
   await hover(null);
   await evaluate("fixture('chat-history').remove(); fixture('hero').closest('main').dataset.contentPhase = 'hero'");
+  await evaluate(`
+    dock.insertAdjacentHTML('beforeend', '<div data-composer-card id="input-card" style="background:#322a40;--dsw-alias-button-info-fill:#feaade">' +
+      '<div class="_row_abc_1"><button id="composer-add" class="test_add" aria-haspopup="listbox">+</button><button id="model" aria-expanded="false">Model</button>' +
+      '<button id="voice" data-state="recording">Mic</button><button id="send" class="test_primary" disabled>Send</button></div></div>');
+  `);
+  assert.ok(await evaluate("web('composer-add') && getComputedStyle(fixture('composer-add')).boxShadow.includes('0.12') && !web('model')"), 'Only the add button has idle glass');
+  await hover('composer-add');
+  assert.ok(await evaluate("web('composer-add') && getComputedStyle(fixture('composer-add')).boxShadow.includes('0.2')"), 'Hover brightens the persistent lens');
+  await hover('model');
+  assert.ok(await evaluate("web('composer-add') && getComputedStyle(fixture('composer-add')).boxShadow.includes('0.12')"), 'Leaving restores idle glass');
+  await evaluate("fixture('composer-add').disabled = true");
+  assert.ok(await evaluate("!web('composer-add') && !native('composer-add')"));
+  await evaluate("fixture('composer-add').disabled = false");
+  await poll(() => evaluate("web('model') && !native('model')"), 'Opaque input card must not hide a native lens', chromium);
+  await evaluate("fixture('model').setAttribute('aria-expanded', 'true')");
+  await hover('voice');
+  await nextPaint();
+  assert.ok(await evaluate("web('model') && !web('voice') && !native('voice')"));
+  await evaluate(`fixture('model').removeAttribute('aria-expanded'); fixture('model').innerHTML = '<span class="test_chevronOpen">Permission</span>'`);
+  await hover('send');
+  await nextPaint();
+  assert.ok(await evaluate("web('model') && lit('model')"), 'Permission menu must retain its active background');
+  assert.ok(await evaluate("!web('send') && !native('send')"));
+  await evaluate("fixture('input-card').style.background = 'transparent'; fixture('send').disabled = false");
+  await hover('model');
+  await poll(() => evaluate("regularFrame('model') && !web('model')"), 'Transparent input should expose native Regular', chromium);
+  await poll(() => evaluate("native('composer-add') && !web('composer-add')"), 'Native add lens must persist off hover', chromium);
+  await hover('composer-add');
+  assert.ok(await evaluate("native('composer-add') && getComputedStyle(fixture('composer-add')).boxShadow.includes('0.2')"));
+  await hover('send');
+  await poll(() => evaluate("regularFrame('send')"), 'Enabled primary action needs glass', chromium);
+  await evaluate("fixture('input-card').remove()");
   await hover('hero');
   await poll(() => evaluate("native('hero')"), 'Missing native glass inside the hero composer seat', chromium);
   await evaluate(`
@@ -973,7 +1117,7 @@ async function checkPluginTabs(cdp, evaluate, chromium) {
 
 async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   async function evaluate(expression) {
-    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true});
+    const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
     assert.ok(!exceptionDetails, exceptionDetails?.exception?.description);
     return result.value;
   }
@@ -1020,6 +1164,44 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)),
     `Visible bubbles did not install the shared Web ${bubbleMaterial} lens`, chromium);
 
+  await evaluate(`(() => {
+    const fixture = document.querySelector('#web-glass-fixture');
+    fixture.className = 'test_frame';
+    fixture.dataset.animating = 'true';
+    fixture.dataset.initialMap = document.getElementById(fixture.firstChild.dataset.dshBubbleLens).firstElementChild.getAttribute('href');
+    fixture.style.width = '240px';
+  })()`);
+  await poll(() => evaluate(`(() => {
+    const fixture = document.querySelector('#web-glass-fixture');
+    const bubble = fixture.firstChild;
+    const image = document.getElementById(bubble.dataset.dshBubbleLens)?.firstElementChild;
+    return bubble.dataset.dshBubbleLens.includes('-motion-') &&
+      image?.getAttribute('href') === fixture.dataset.initialMap &&
+      Number(image.getAttribute('width')) === bubble.offsetWidth;
+  })()`), 'Intermediate track sizes must reuse the bitmap at the live control width', chromium);
+  await evaluate("delete document.querySelector('#web-glass-fixture').dataset.animating");
+  await poll(() => evaluate(`(() => {
+    const bubble = document.querySelector('#web-glass-bubble');
+    return bubble.dataset.dshBubbleLens.includes('-' + bubble.offsetWidth + '-' + bubble.offsetHeight + '-');
+  })()`), 'The final size needs a calibrated lens', chromium);
+  await evaluate("document.querySelector('#web-glass-fixture').style.width = '200px'");
+  await evaluate(`(() => {
+    const fixture = document.querySelector('#web-glass-fixture');
+    const row = document.createElement('div');
+    row.id = 'history-row';
+    row.dataset.chatTurn = 'history';
+    row.dataset.chatNodeKey = 'message';
+    row.innerHTML = '<div style="height:97px">History</div>';
+    fixture.append(row);
+  })()`);
+  await poll(() => evaluate("document.querySelector('#history-row').style.contentVisibility === 'auto'"),
+    'Far history rows should use their measured height', chromium);
+  assert.equal(await evaluate("document.querySelector('#history-row').offsetHeight"), 97);
+  await evaluate("document.querySelector('#web-glass-fixture').scrollTop = 3000");
+  await poll(() => evaluate("document.querySelector('#history-row').style.contentVisibility === '' && document.querySelector('#history-row').style.containIntrinsicBlockSize === ''"),
+    'Returning to history must release the row to host layout', chromium);
+  await evaluate("document.querySelector('#web-glass-fixture').scrollTop = 0");
+  await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)), 'Return to the visible bubble', chromium);
   const [withoutWallpaper, webWallpaper, nativeWallpaper] = await evaluate(`(() => {
     const body = document.body;
     const fixture = document.querySelector('#web-glass-fixture');
