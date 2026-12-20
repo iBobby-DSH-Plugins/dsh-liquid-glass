@@ -318,9 +318,15 @@ export async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
     return layers.every(el => {
       const lens = document.getElementById(el.dataset.dshBubbleLens);
       return lens?.querySelectorAll('feGaussianBlur').length === 2 &&
-        getComputedStyle(el).backdropFilter.includes(lens.id) && getComputedStyle(el).textShadow !== 'none';
+        getComputedStyle(el).backdropFilter.includes(lens.id) &&
+        getComputedStyle(el).textShadow === 'none' &&
+        getComputedStyle(el).getPropertyValue('-webkit-text-stroke-width') === '0px';
     });
-  })()`), 'Reading controls need refracted DOM text and a Regular lens');
+  })()`), 'Reading controls need refracted DOM text and a Regular lens without foreground ink');
+  assert.ok(await evaluate(`[...document.querySelectorAll('[data-dsh-bubble-lens], [data-dsh-sidebar-lens]')].every(el => {
+    const css = getComputedStyle(el);
+    return css.textShadow === 'none' && css.getPropertyValue('-webkit-text-stroke-width') === '0px';
+  })`), 'Glass surfaces must not add a text stroke or shadow');
   assert.ok(await evaluate(`['#process', '#compact'].every(id => {
     const row = document.querySelector(id);
     return !row.hasAttribute('data-dsh-bubble-lens') && getComputedStyle(row).backdropFilter === 'none';

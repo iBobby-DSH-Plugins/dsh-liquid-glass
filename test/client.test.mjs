@@ -66,6 +66,7 @@ test('Web glass settings persist independent materials and emit only Web targets
     assert.equal(style.props['data-dsh-plugin-tabs'], undefined);
     const css = style.props.children;
     assert.doesNotMatch(css, /data-process-activity|data-compaction-seq|data-dsh-native|dshGlassPilot|repack/i);
+    assert.doesNotMatch(css, /-webkit-text-stroke|text-shadow|paint-order/i);
     const webTargets = JSON.parse(JSON.stringify(refraction.props.targets));
     assert.deepEqual(webTargets[0], {
       selector: 'button[class$="_newSession"][aria-label]:has([class*="_newSessionLabel"])', pane: 'sidebar', material: 'clear', hover: false,

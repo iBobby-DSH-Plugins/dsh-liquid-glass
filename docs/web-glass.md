@@ -1,6 +1,6 @@
 # Web 玻璃
 
-插件只通过 Web 绘制 Liquid Glass。Chromium 的 `backdrop-filter` 对玻璃后方的实时内容应用 SVG 滤镜。Clear 保留细节，Regular 在当前主题下混合细节和大范围模糊。前景文字用主题底色衬托，保持原有布局和点击区域。
+插件只通过 Web 绘制 Liquid Glass。Chromium 的 `backdrop-filter` 对玻璃后方的实时内容应用 SVG 滤镜。Clear 保留细节，Regular 在当前主题下混合细节和大范围模糊。前景文字沿用主题颜色，不另加描边，保持原有布局和点击区域。
 
 ## 采样与贴图
 

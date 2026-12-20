@@ -1,4 +1,4 @@
-import {foregroundInk, glassSurface, glassTarget, webPaletteCss, type WebTarget} from './glass-surface';
+import {glassSurface, glassTarget, webPaletteCss, type WebTarget} from './glass-surface';
 import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarTrigger, sidebarSettings, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
@@ -170,13 +170,6 @@ ${menuSurface} {
   --dsh-glass-fill: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1));
   --dsh-glass-opacity: 22%;
 }
-@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
-  /* Menu labels are siblings of the filtered backing. */
-  ${menuSurface}:has(> :first-child[data-dsh-bubble-lens]) {
-    ${foregroundInk}
-  }
-}
-
 /* Keep feedback in the control's own layer, including when a menu takes the pointer away. */
 ${composerOpen}:not(:disabled),
 ${highlightedControls}:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
@@ -231,11 +224,6 @@ ${addPlugin} {
 }
 ${addPluginFace} {
   background: transparent !important;
-}
-/* These buttons supply their own contrasting label color and opaque tint. */
-${addPlugin}[data-dsh-bubble-lens], ${composerPrimary}[data-dsh-bubble-lens] {
-  -webkit-text-stroke-width: 0;
-  text-shadow: none;
 }
 @media (hover: hover) {
   ${addPluginFace}:hover {

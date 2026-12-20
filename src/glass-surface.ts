@@ -24,27 +24,13 @@ const darkSidebarEdge = {
   bottom: [0.64, 0.33, 0.15, 0.07, 0.03, 0],
 };
 
-// CSS-only first paint and the contrasting ink behind the foreground glyphs.
+// CSS-only first paint and the dark sidebar tone.
 export const webPaletteCss = `
 [${lensAttributes.chat}] { --dsh-reading-filter: blur(8px) url(#dsh-reading-backdrop); }
-body { --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, white) 80%, white); }
 body[data-ds-dark-theme] {
-  --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, black) 80%, black);
   --dsh-glass-sidebar-filter: brightness(1.095) saturate(1.11);
   --dsh-glass-sidebar-opacity: 13%;
   --dsh-glass-sidebar-highlight: 96%;
-}
-/* Keep at least one device pixel of separation beside a glyph. The stroke
-   is painted behind the fill, so only its outer half can be seen. */
-@media (resolution < 2dppx) {
-  body { --dsh-glass-stroke: min(2.8px, .2em); }
-  body[data-ds-dark-theme] {
-    --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, black) 90%, white);
-    --dsh-glass-ink-strength: 98%;
-  }
-}
-@media (resolution < 1.5dppx) {
-  body { --dsh-glass-stroke: min(4px, .28em); }
 }
 `;
 
@@ -75,13 +61,6 @@ export function glassTarget({selector, pane = 'chat', material = 'clear', portal
     css: glassSurface(`:is(${activeSelector})${backing}`, pane, material, compact, hover, lift),
   };
 }
-
-// Draw the contrasting edge under the glyphs. An element filter would
-// displace the upper text along with the background.
-export const foregroundInk = `
-  paint-order: stroke fill;
-  -webkit-text-stroke: var(--dsh-glass-stroke, min(2px, .14em)) color-mix(in srgb, var(--dsh-glass-ink) var(--dsh-glass-ink-strength, 79%), transparent);
-  text-shadow: 0 0 2px color-mix(in srgb, var(--dsh-glass-ink) 88%, transparent);`;
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
 export function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false, lift?: WebLift) {
@@ -180,7 +159,6 @@ ${darkSidebarClear}
       background: ${fill} !important;
       backdrop-filter: var(--dsh-glass-lens, ${backdrop}) !important;
       box-shadow: ${rim} transparent !important;
-      ${foregroundInk}
     }
   }
 }
