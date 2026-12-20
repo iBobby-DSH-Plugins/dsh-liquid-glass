@@ -101,6 +101,8 @@
   document.head.append(style);
 
   let enabled = false;
+  let connecting = false;
+  let listeningForTabs = false;
   let presentationVersion = 0;
   let nativePresentationVersion = -1;
   let waitingForWebPaint = false;
@@ -214,16 +216,24 @@
     });
   }
 
-  // Focus never revokes a working bridge. Retry only after a failure.
+  // A Web-only plugin publishes no native manifest. In that case even
+  // launching or refocusing a patched Desktop needs no glass IPC.
   async function connectBridge() {
-    if (enabled) return;
+    if (enabled || connecting || !targets.length) return;
+    connecting = true;
     try {
-      if (!await bridge.available() || enabled) return;
+      if (!await bridge.available() || !targets.length) return;
+      if (!listeningForTabs) {
+        bridge.onPluginTabSelected?.(selectPluginTab);
+        listeningForTabs = true;
+      }
       enabled = true;
       syncPluginListInset();
       presentationChanged();
     } catch {
       // Keep Web paint until a later activation can reach the bridge.
+    } finally {
+      connecting = false;
     }
   }
 
@@ -233,7 +243,7 @@
   }
 
   function queueUpdate() {
-    if (!frame) frame = requestAnimationFrame(update);
+    if (enabled && !frame) frame = requestAnimationFrame(update);
   }
 
   function updatePointer() {
@@ -1270,12 +1280,11 @@
 
   window.addEventListener('focus', connectBridge);
   window.addEventListener('blur', () => { pointerPosition = undefined; });
-  bridge.onPluginTabSelected?.((key, index) => {
+  function selectPluginTab(key, index) {
     if (nativeTabs?.key !== key || !nativeTabs.element.isConnected || !shouldUseNative()) return;
     const button = nativeTabs.element.querySelectorAll(':scope > button[role="tab"]').item(index);
     if (button && !button.matches(':disabled, [aria-disabled="true"]')) button.click();
-  });
-  void connectBridge();
+  }
   accessibility.addEventListener('change', presentationChanged);
   document.addEventListener('visibilitychange', presentationChanged);
   window.addEventListener('resize', schedule);
@@ -1334,14 +1343,19 @@
       refreshChatMembers = true;
       targetSource = next;
       targets = parseTargets(next);
+      if (targets.length && !enabled) {
+        void connectBridge();
+        return;
+      }
       syncPluginListInset();
       presentationChanged();
       return;
     }
+    if (!targets.length) return;
     const relevant = records.filter(record => !effectAttributes.has(record.attributeName) &&
       !record.target.parentElement?.closest('svg[data-dsh-refraction]') &&
       !record.target.matches?.('svg[data-dsh-refraction]'));
-    if (!targets.length || !relevant.length) return;
+    if (!relevant.length) return;
     if (nativeMenus && (!nativeMenus.shell.isConnected || nativeMenus.items.some(({element, backing}) =>
       !element.matches(menuSurfaceSelector) || !backing.isConnected))) {
       // DSH can remove or hide its portal before the next geometry update.

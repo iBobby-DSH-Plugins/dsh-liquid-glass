@@ -1,5 +1,6 @@
 export type Material = 'clear' | 'regular';
 export const materialKey = 'dsh-liquid-glass-material-v1';
+export const preferNativeKey = 'dsh-liquid-glass-native-v1';
 export const enabledKey = 'dsh-liquid-glass-enabled-v1';
 
 export function readMaterial(storage: Pick<Storage, 'getItem'>): Material {
@@ -14,12 +15,4 @@ export function readMaterial(storage: Pick<Storage, 'getItem'>): Material {
     // Ignore malformed legacy preferences.
   }
   return 'clear';
-}
-
-export async function supportsNative(bridge?: {available(): Promise<boolean>}): Promise<boolean> {
-  try {
-    return await bridge?.available() === true;
-  } catch {
-    return false;
-  }
 }

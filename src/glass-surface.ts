@@ -1,4 +1,4 @@
-import {lensAttributes, lightClearToneId} from './glass-refraction';
+import {lensAttributes} from './glass-refraction';
 import type {Material} from './preferences';
 
 const nativeGlass = '[data-dsh-native-glass]';
@@ -25,21 +25,36 @@ const darkSidebarEdge = {
   bottom: [0.64, 0.33, 0.15, 0.07, 0.03, 0],
 };
 
-// Match the Web sidebar to the native Clear material.
-export const sidebarToneCss = `
+// CSS-only first paint and the contrasting ink behind the foreground glyphs.
+export const webPaletteCss = `
+[${lensAttributes.chat}] { --dsh-reading-filter: blur(8px) url(#dsh-reading-backdrop); }
+body { --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, white) 80%, white); }
 body[data-ds-dark-theme] {
+  --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, black) 80%, black);
   --dsh-glass-sidebar-filter: brightness(1.095) saturate(1.11);
   --dsh-glass-sidebar-opacity: 13%;
   --dsh-glass-sidebar-highlight: 96%;
+}
+/* Keep at least one device pixel of separation beside a glyph. The stroke
+   is painted behind the fill, so only its outer half can be seen. */
+@media (resolution < 2dppx) {
+  body { --dsh-glass-stroke: min(2.8px, .2em); }
+  body[data-ds-dark-theme] {
+    --dsh-glass-ink: color-mix(in srgb, var(--dsw-alias-bg-layer-1, black) 90%, white);
+    --dsh-glass-ink-strength: 98%;
+  }
+}
+@media (resolution < 1.5dppx) {
+  body { --dsh-glass-stroke: min(4px, .28em); }
 }
 `;
 
 // Both reflections live in one background layer, clipped to the surface's rounded edge.
 function edgeReflection(light: string, {top, bottom}: EdgeProfile) {
-  const distance = (index: number) => `${edgeReflectionStops[index]}px * var(--dsh-glass-edge-width, 1)`;
+  const distance = (index: number) => `${edgeReflectionStops[index]}px`;
   const stop = (strength: number, position: string) =>
-    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * var(--dsh-glass-edge-strength, 1) * ${strength}), transparent) ${position}`;
-  const topStops = top.map((strength, index) => stop(strength, `calc(${distance(index)})`));
+    `color-mix(in srgb, ${light} calc(var(--dsh-glass-reflection, 100%) * ${strength}), transparent) ${position}`;
+  const topStops = top.map((strength, index) => stop(strength, distance(index)));
   const bottomStops = bottom.map((strength, index) => stop(strength, `calc(100% - ${distance(index)})`)).reverse();
   return `linear-gradient(to bottom, ${[...topStops, ...bottomStops].join(', ')})`;
 }
@@ -66,17 +81,24 @@ export function glassTarget({selector, pane = 'chat', scope, material = 'clear',
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
   // Blur the menu backing only. A filter on the portal would reparent fixed submenus.
-  const surface = `:is(${activeSelector}):not(${nativeGlass})` +
-    (portal === 'menu' ? ' > :first-child[aria-hidden="true"]' : '');
+  const backing = portal === 'menu' ? ' > :first-child[aria-hidden="true"]' : '';
+  const surface = `:is(${activeSelector}):not(${nativeGlass})${backing}`;
   return {
     // The desktop renderer resolves hover separately from target eligibility.
     native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
       ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}),
       ...(transient ? {transient} : {}), ...(hover ? {hover} : {})},
-    web: {selector, pane, material, hover} satisfies WebTarget,
+    web: {selector: selector + backing, pane, material, hover} satisfies WebTarget,
     webCss: glassSurface(surface, pane, material, compact, hover, lift),
   };
 }
+
+// Draw the contrasting edge under the glyphs. An element filter would
+// displace the upper text along with the background.
+export const foregroundInk = `
+  paint-order: stroke fill;
+  -webkit-text-stroke: var(--dsh-glass-stroke, min(2px, .14em)) color-mix(in srgb, var(--dsh-glass-ink) var(--dsh-glass-ink-strength, 79%), transparent);
+  text-shadow: 0 0 2px color-mix(in srgb, var(--dsh-glass-ink) 88%, transparent);`;
 
 // Important declarations in this layer take precedence over unlayered host and theme rules.
 export function glassSurface(surface: string, pane: WebTarget['pane'], material: Material, compact = false, hover = false, lift?: WebLift) {
@@ -92,7 +114,7 @@ export function glassSurface(surface: string, pane: WebTarget['pane'], material:
     ? `color-mix(in srgb, ${palette}, ${light} var(--dsh-glass-${lift}-lift, 0%))`
     : palette;
   const fill = 'color-mix(in srgb, var(--dsh-glass-surface-fill) var(--dsh-glass-opacity, var(--dsh-glass-base-opacity)), transparent)';
-  const backdrop = `var(--dsh-glass-filter, blur(${blur}) var(--dsh-glass-backdrop-tone,))`;
+  const backdrop = `blur(${blur}) var(--dsh-glass-backdrop-tone,)`;
   // Size the gradient tile, since Chromium rejects mixed units in gradient radii.
   const glint = (corner: string, size: string, strength: string) =>
     `radial-gradient(ellipse 100% 100% at ${corner}, color-mix(in srgb, ${light} ${strength}, transparent), transparent) ${corner} / ${size} no-repeat`;
@@ -111,7 +133,6 @@ export function glassSurface(surface: string, pane: WebTarget['pane'], material:
   const regularTone = material === 'regular' ? `
 ${surface} {
   --dsh-glass-backdrop-tone: brightness(1.09) saturate(1.4);
-  --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);
 }
 :where(body[data-ds-dark-theme]) ${surface} {
   --dsh-glass-base-fill: color-mix(in srgb, ${base}, ${light} 25%);
@@ -131,11 +152,6 @@ ${surface} {
     ${rim} color-mix(in srgb, ${light} ${tone.sideRim}, transparent) !important;` : ''}
 }
 `;
-  const lightClearLens = material === 'clear' ? `
-:where(body:not([data-ds-dark-theme])) ${surface}:where([${lensAttributes.sidebar}], [${lensAttributes.chat}]) {
-  --dsh-glass-refraction-finish: url(#${lightClearToneId});
-}
-` : '';
   // Native Clear lifts the dark sidebar backdrop. A pale, low-opacity fill
   // plus a small backdrop adjustment matches that lift across wallpaper tones.
   const darkSidebarClear = material === 'clear' && pane === 'sidebar' ? `
@@ -143,11 +159,11 @@ ${surface} {
   --dsh-glass-surface-fill: color-mix(in srgb, white var(--dsh-glass-clear-highlight-mix, var(--dsh-glass-sidebar-highlight)), var(--dsh-glass-fill, ${base}));
   --dsh-glass-base-opacity: var(--dsh-glass-sidebar-opacity);
   --dsh-glass-backdrop-tone: var(--dsh-glass-sidebar-filter);
-  --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);
   --dsh-glass-edge-reflection: ${edgeReflection(light, darkSidebarEdge)};
   background-origin: border-box !important;
 }
 ` : '';
+  const ready = `${surface}:where([${lensAttributes.sidebar}], [${lensAttributes.chat}])`;
   const css = `
 ${surface} {
   --dsh-glass-edge-reflection: ${edgeReflection(light, tone.edge)};
@@ -167,13 +183,21 @@ ${surface} {
 }
 ${regularTone}
 ${lightPalette}
-${lightClearLens}
 ${darkSidebarClear}
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     ${surface} {
       /* Use a circular arc to match AppKit more closely while keeping the DSH radius. */
       corner-shape: round !important;
+    }
+    /* The filter already includes the material tone and specular rim. Only
+       semantic tints and interaction feedback belong on top of it. */
+    ${ready} {
+      --dsh-glass-base-opacity: ${lift ? '6%' : '0%'};
+      background: ${fill} !important;
+      backdrop-filter: var(--dsh-glass-lens, ${backdrop}) !important;
+      box-shadow: ${rim} transparent !important;
+      ${foregroundInk}
     }
   }
 }

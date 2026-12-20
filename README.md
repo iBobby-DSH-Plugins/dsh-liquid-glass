@@ -1,16 +1,16 @@
 # DSH Liquid Glass
 
-DeepSeek Harness 的外观插件。玻璃表面使用 DSH 当前配色，可与提供壁纸和装饰的主题一起使用。
+DeepSeek Harness 的外观插件。默认用 Web 绘制 Clear 和 Regular 玻璃，直接采样下层壁纸和文字。前景文字独立绘制。安装独立插件即可使用，官方桌面版无需重打包。
 
-右侧「开始」页的工具卡片和「新会话」一样常驻 Clear 玻璃，悬停时提亮。终端的 Shell 选择按钮有独立的悬停反馈。支持原生壁纸的 Desktop 可直接折射右栏立绘。
+右侧「开始」页的工具卡片和「新会话」一样常驻 Clear 玻璃，悬停时提亮。终端的 Shell 选择按钮有独立的悬停反馈。右栏立绘也参与折射。
 
 「用户气泡玻璃」只控制自己的消息。待办事项、目标、消息队列、展开的独立思考标题、回到底部按钮及停靠的会话面板固定使用 Regular。工作步骤摘要和上下文压缩记录始终使用 DSH 原有样式。会话面板浮在正文上或正在滑动时使用 DSH 原有背景。系统开启减少透明度或增强对比度时，阅读区域使用实色背景。
 
 ## 兼容性
 
-已在 DSH 0.3.0-rc.2 上完成源码、自动化和 macOS Desktop 隔离实测。使用官方 Apple Silicon 安装包重建不内嵌插件的客户端，验证了侧栏玻璃从完整显示到部分裁切、移除和再次显示的循环，以及重载后的原生玻璃恢复。
+本版使用 DSH 0.3.0-rc.2 的官方 CLI 和隔离 Profile 验证安装、Host 和 Web Client 加载。在 macOS 27.0.1 的独立 Electron 44.11.5 窗口中对照 AppKit 测量了两种 Web 材质。Chromium 支持实时折射，其他引擎使用 CSS 模糊或实色回退。
 
-独立插件保留 DSH 0.3.0-rc.1 的安装支持。原生桥接重打包需要官方 0.3.0-rc.2 客户端。已有旧版原生桥接的用户需要重新构建客户端，单独更新插件不会替换 AppKit 模块。
+独立插件保留 DSH 0.3.0-rc.1 的安装支持。原生桥接重打包需要官方 0.3.0-rc.2 客户端。使用本地目录或 `.tgz` 安装的独立插件可以单独更新。内嵌插件跟随客户端更新。
 
 ## 安装独立插件
 
@@ -23,7 +23,7 @@ DeepSeek Harness 的外观插件。玻璃表面使用 DSH 当前配色，可与�
   plugin --profile desktop add "/absolute/path/to/local-dsh-liquid-glass-0.1.0.tgz"
 ```
 
-重新打开 DeepSeek Harness 后，可在「设置 → Liquid Glass」关闭或开启玻璃效果。支持原生桥接的客户端逐个控件优先使用 AppKit，未接管的控件自动使用 Web 玻璃。应用自带运行所需的工具，安装插件无需系统 Node.js 或编译。源码和分发包的第三方许可见 [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt)。
+重新打开 DeepSeek Harness 后，可在「设置 → Liquid Glass」关闭或开启玻璃效果。有原生桥接的客户端可手动开启「优先使用原生玻璃」，让 AppKit 接管支持的控件。应用自带运行所需的工具，安装插件无需系统 Node.js 或编译。源码和分发包的第三方许可见 [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt)。
 
 ## 从源码维护
 

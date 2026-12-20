@@ -50,7 +50,7 @@ test('Only the Liquid Glass bundle on Desktop without the bridge has a repack co
   assert.equal(action({location})({subject: {kind: 'bundle', pkg: {name: 'other'}}}), null);
 });
 
-test('Client pairs native targets with Web fallback and preserves independent materials and the glass toggle', () => {
+test('Web is the default even on Desktop. Opting in preserves independent materials and the glass toggle', () => {
   const stored = new Map([['dsh-liquid-glass-material-v1', 'regular']]);
   const storage = {getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)};
   const react = {
@@ -58,9 +58,9 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     useId: () => 'test-lens', useMemo: create => create(),
     useState: () => [false, () => {}], useEffect: () => {},
   };
-  function mount() {
+  function mount(page = {dshGlassPilot: {available: () => assert.fail('Web mode must not probe the bridge')}}) {
     const components = new Map();
-    load(storage, react).apply({slots: {
+    load(storage, react, page).apply({slots: {
       inject: (_name, callback) => callback(),
       register: (slot, component) => components.set(slot.name, component),
     }});
@@ -72,6 +72,14 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   const surfaces = () => components.get('shell.overlay')();
   const settings = () => components.get('settings.section')();
   const materialSelect = () => settings().props.children[2].props.children.at(-1);
+  const nativeSwitch = () => settings().props.children[3].props.children[1];
+  const styleProps = () => surfaces().props.children[0].props;
+  assert.equal(nativeSwitch().props.checked, false);
+  assert.equal(styleProps()['data-dsh-native-targets'], undefined);
+  assert.equal(styleProps()['data-dsh-plugin-tabs'], undefined);
+  assert.equal(settings().props.children.at(-1).props.children, '当前使用 Web 玻璃。');
+  nativeSwitch().props.onChange(true);
+  assert.equal(stored.get('dsh-liquid-glass-native-v1'), 'true');
   function checkEnabled(bubbleMaterial) {
     assert.ok(checkbox(settings).props.checked);
     const [style, refraction] = surfaces().props.children;
@@ -120,9 +128,14 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     const guide = webTargets.filter(target => target.selector.includes('[data-sidebar-right-guide]'));
     assert.deepEqual(guide.map(({material, hover}) => [material, hover]), [['clear', false], ['clear', true]]);
     assert.ok(!guide[0].selector.includes(':hover'), 'The card stays mounted under the shell picker');
-    assert.deepEqual(webTargets, targets
-      .map(({selector, pane, material, hover = false}) => ({selector, pane, material, hover})));
-    const bubbleSelector = webTargets.at(-1).selector;
+    for (const {selector, pane, material, hover = false, portal} of targets) {
+      const target = portal ? selector + ' > :first-child[aria-hidden="true"]' : selector;
+      assert.deepEqual(webTargets.find(item => item.selector === target && item.hover === hover),
+        {selector: target, pane, material, hover});
+    }
+    assert.ok(webTargets.some(t => t.selector.includes('[role="tablist"]') && t.material === 'clear'));
+    assert.ok(webTargets.some(t => t.selector.includes('[role="menuitem"]') && t.hover));
+    const bubbleSelector = targets.at(-1).selector;
     assert.equal(materialSelect().props.selectedId, bubbleMaterial);
     const bubbleRule = `:is(${bubbleSelector}):not([data-dsh-native-glass]) {`;
     const bubbleStart = style.props.children.indexOf(bubbleRule);
@@ -133,29 +146,8 @@ test('Client pairs native targets with Web fallback and preserves independent ma
     const darkOpacity = bubbleRules.match(/:where\(body\[data-ds-dark-theme\]\)[^{]+\{[^}]*--dsh-glass-base-opacity: (\d+)%;/);
     if (bubbleMaterial === 'regular') assert.ok(Number(darkOpacity?.[1]) > opacity);
     else assert.equal(darkOpacity, null);
-    const lightLensRule = bubbleRules.match(/:where\(body:not\(\[data-ds-dark-theme\]\)\)[^{]+:where\(\[data-dsh-sidebar-lens\], \[data-dsh-bubble-lens\]\) \{[^}]*--dsh-glass-refraction-finish: url\(#([^)]*)\)/);
-    const {type: filters} = refraction.type(refraction.props);
-    const lens = {id: 'test-lens', map: 'data:image/png;base64,', width: 32, height: 24, material: bubbleMaterial};
-    const [defs] = filters({lenses: [lens]}).props.children;
-    const [toneFilter] = defs.props.children;
-    assert.equal(toneFilter ? toneFilter.props.id : null, lightLensRule?.[1] ?? null);
-    assert.equal(Boolean(toneFilter), bubbleMaterial === 'clear');
-    if (toneFilter) {
-      const [transfer, matrix] = toneFilter.props.children;
-      const [red, green, blue] = transfer.props.children;
-      const curve = red.props.tableValues.split(' ').map(Number);
-      assert.equal(green.props.tableValues, red.props.tableValues);
-      assert.equal(blue.props.tableValues, red.props.tableValues);
-      assert.equal(curve[0], 0);
-      assert.equal(curve.at(-1), 1);
-      assert.ok(curve.slice(1).every((value, index) => value > curve[index]));
-      const weights = matrix.props.values.split(' ').map(Number);
-      assert.equal(weights.length, 20);
-      for (const channel of [0, 5, 10]) {
-        assert.ok(weights[channel] + weights[channel + 1] + weights[channel + 2] + weights[channel + 4] >= 1);
-      }
-    }
-    assert.equal(settings().props.children[3].props.children, '当前使用 Web 玻璃。');
+    assert.match(bubbleRules, /backdrop-filter: var\(--dsh-glass-lens/);
+    assert.equal(nativeSwitch().props.checked, true);
     return opacity;
   }
 
@@ -174,6 +166,18 @@ test('Client pairs native targets with Web fallback and preserves independent ma
   assert.equal(surfaces(), null);
   checkbox(settings).props.onChange(true);
   checkEnabled('regular');
+
+  components = mount({});
+  assert.equal(styleProps()['data-dsh-native-targets'], undefined);
+  assert.equal(settings().props.children[3], false);
+  assert.equal(materialSelect().props.selectedId, 'regular');
+  components = mount();
+  assert.ok(nativeSwitch().props.checked);
+  nativeSwitch().props.onChange(false);
+  assert.equal(styleProps()['data-dsh-native-targets'], undefined);
+  assert.equal(styleProps()['data-dsh-plugin-tabs'], undefined);
+  assert.equal(materialSelect().props.selectedId, 'regular');
+  assert.equal(stored.get('dsh-liquid-glass-native-v1'), 'false');
 });
 
 test('Existing native bubble material migrates once and independent settings take priority', () => {

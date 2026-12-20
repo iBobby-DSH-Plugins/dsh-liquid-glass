@@ -1,5 +1,6 @@
 import React, {useEffect, useId, useState} from 'react';
-import {createDisplacementMap, lensAttributes, RefractionFilters, type Lens} from './glass-refraction';
+import {createDisplacementMap} from './glass-optics';
+import {lensAttributes, RefractionFilters, type Lens} from './glass-refraction';
 import {trackHistoryVisibility} from './history-visibility';
 import type {WebTarget} from './glass-surface';
 
@@ -14,18 +15,37 @@ const targetAttributes = [
   'hidden', 'data-chat-motion', 'data-chat-node-key', 'data-turn-process-member',
   'data-composer-seat', 'data-composer-card', 'data-state', 'aria-busy', 'data-testid', 'data-goal-bar', 'data-queue-dock',
   'data-session-panel', 'data-session-panel-motion',
-  'aria-checked', 'data-menu-phase', 'data-anchor-side', 'data-submenu-layout', 'aria-hidden',
+  'aria-checked', 'data-highlighted', 'data-menu-material', 'data-model-menu', 'data-menu-phase', 'data-anchor-side', 'data-submenu-layout', 'aria-hidden',
   'data-turn-tail', 'data-clock', 'data-active', 'data-unavailable',
   'data-forge-header', 'data-sidebar-right-expand', 'data-disabled',
   'data-forge-current-branch', 'data-forge-base-branch', 'data-forge-worktree', 'data-sidebar-workspace-header',
 ];
 
+const opticalMedia = '(prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference)';
+
 export function WebRefraction({targets}: {targets: WebTarget[]}) {
+  const [allowed, setAllowed] = useState(() => matchMedia(opticalMedia).matches);
+  useEffect(() => {
+    const query = matchMedia(opticalMedia);
+    const sync = () => setAllowed(query.matches);
+    query.addEventListener('change', sync);
+    sync();
+    return () => query.removeEventListener('change', sync);
+  }, []);
+  return allowed ? <VisibleLenses targets={targets}/> : null;
+}
+
+function VisibleLenses({targets}: {targets: WebTarget[]}) {
   const prefix = `dsh-web-lens-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [dark, setDark] = useState(() => document.body.hasAttribute('data-ds-dark-theme'));
   const [lenses, setLenses] = useState<Lens[]>([]);
 
   useEffect(() => {
-    if (!CSS.supports('backdrop-filter', 'url(#dsh-lens)')) return;
+    // Firefox parses url() on backdrop-filter but does not apply the SVG
+    // graph. Keep the CSS material for those engines.
+    if (!CSS.supports('backdrop-filter', 'url(#dsh-lens)') || typeof OffscreenCanvas !== 'function' ||
+        !/Chrom(?:e|ium)\//.test(navigator.userAgent)) return;
+    setDark(document.body.hasAttribute('data-ds-dark-theme'));
     const history = trackHistoryVisibility();
     const fixed = targets.filter(target => !target.hover);
     const hover = matchMedia('(hover: hover)').matches ? targets.filter(target => target.hover) : [];
@@ -48,9 +68,18 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
     }
 
     const resize = new ResizeObserver(entries => {
-      for (const {target} of entries) dirty.add(target);
-      schedule();
+      for (const {target, borderBoxSize} of entries) {
+        const size = borderBoxSize[0];
+        const lens = assignments.get(target);
+        // A newly observed element can already have been measured by refresh.
+        if (size && lens && Math.round(size.inlineSize) === lens.width && Math.round(size.blockSize) === lens.height) continue;
+        dirty.add(target);
+      }
+      if (dirty.size) schedule();
     });
+    // Prepare a short band before a bubble enters the viewport. DSH scrolls
+    // nested panes, so the margin needs to apply at each scroll clip.
+    const margins = {rootMargin: '240px 0px', scrollMargin: '240px 0px'};
     const intersections = new IntersectionObserver(entries => {
       for (const {target, isIntersecting} of entries) {
         if (!observed.has(target)) continue;
@@ -59,7 +88,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         track(target);
       }
       schedule();
-    });
+    }, margins);
 
     function track(element: Element) {
       dirty.add(element);
@@ -105,6 +134,25 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       }
     }
 
+    function release(element: Element) {
+      if (!assignments.has(element)) return;
+      element.removeAttribute(lensAttributes.sidebar);
+      element.removeAttribute(lensAttributes.chat);
+      if (element instanceof HTMLElement) element.style.removeProperty('--dsh-glass-lens');
+      moving.delete(element);
+      assignments.delete(element);
+    }
+
+    function assign(element: Element, attribute: string, lens: Lens) {
+      assignments.set(element, lens);
+      if (element.getAttribute(attribute) === lens.id) return;
+      const other = attribute === lensAttributes.chat ? lensAttributes.sidebar : lensAttributes.chat;
+      element.removeAttribute(other);
+      element.setAttribute(attribute, lens.id);
+      // Keep a scrolling row's filter binding local to that row.
+      if (element instanceof HTMLElement) element.style.setProperty('--dsh-glass-lens', `url(#${lens.id})`);
+    }
+
     function refresh() {
       frame = 0;
       if (rescan) {
@@ -116,10 +164,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       for (const element of dirty) {
         const target = (visible.has(element) ? observed.get(element) : undefined) ?? hovered.get(element);
         if (!target || !element.isConnected) {
-          element.removeAttribute(lensAttributes.sidebar);
-          element.removeAttribute(lensAttributes.chat);
-          moving.delete(element);
-          assignments.delete(element);
+          release(element);
           continue;
         }
         const {pane, material} = target;
@@ -128,9 +173,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         const width = Math.round(bounds.width);
         const height = Math.round(bounds.height);
         if (!width || !height) {
-          element.removeAttribute(attribute);
-          moving.delete(element);
-          assignments.delete(element);
+          release(element);
           continue;
         }
         // Reuse the bitmap, not the SVG viewport. Percentages on feImage
@@ -141,8 +184,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
           if (previous.width === width && previous.height === height) continue;
           const id = moving.get(element) ?? `${prefix}-${material}-motion-${++motionId}`;
           moving.set(element, id);
-          assignments.set(element, {...previous, id, width, height});
-          if (previous.id !== id) element.setAttribute(attribute, id);
+          assign(element, attribute, {...previous, id, width, height});
           continue;
         }
         moving.delete(element);
@@ -154,12 +196,14 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
         let lens = maps.get(id);
         if (!lens) {
           const map = createDisplacementMap(width, height, radius, material);
-          if (!map) continue;
-          lens = {id, map, width, height, material};
+          if (!map) {
+            release(element);
+            continue;
+          }
+          lens = {id, ...map, width, height, material};
           maps.set(id, lens);
         }
-        assignments.set(element, lens);
-        if (element.getAttribute(attribute) !== id) element.setAttribute(attribute, id);
+        assign(element, attribute, lens);
       }
       dirty.clear();
       const next = new Set(assignments.values());
@@ -182,7 +226,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
     }
 
     function syncFocus(event: FocusEvent) {
-      if (!(event.target instanceof Element) || !event.target.closest('[data-slot="sidebar"]')) return;
+      if (!(event.target instanceof Element) || !event.target.closest('[data-slot="sidebar"], [data-menu-material]')) return;
       rescan = true;
       schedule();
     }
@@ -200,6 +244,10 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
     const changes = new MutationObserver(records => {
       for (const record of records) {
         if (!(record.target instanceof HTMLElement)) continue;
+        if (record.target === document.body && record.attributeName === 'data-ds-dark-theme') {
+          setDark(document.body.hasAttribute('data-ds-dark-theme'));
+          continue;
+        }
         if (record.attributeName === 'data-animating' || record.attributeName === 'data-dragging') {
           if (record.target.matches('[class$="_frame"]')) {
             for (const element of moving.keys()) dirty.add(element);
@@ -221,7 +269,7 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       if (rescan) schedule();
     });
     changes.observe(document.body, {subtree: true, childList: true, attributes: true,
-      attributeFilter: targetAttributes});
+      attributeFilter: [...targetAttributes, 'data-ds-dark-theme']});
     schedule();
 
     return () => {
@@ -234,12 +282,9 @@ export function WebRefraction({targets}: {targets: WebTarget[]}) {
       intersections.disconnect();
       resize.disconnect();
       cancelAnimationFrame(frame);
-      for (const element of assignments.keys()) {
-        element.removeAttribute(lensAttributes.sidebar);
-        element.removeAttribute(lensAttributes.chat);
-      }
+      for (const element of assignments.keys()) release(element);
     };
   }, [prefix, targets]);
 
-  return <RefractionFilters lenses={lenses}/>;
+  return <RefractionFilters lenses={lenses} dark={dark}/>;
 }

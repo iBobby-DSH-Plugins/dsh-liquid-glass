@@ -1,4 +1,4 @@
-import {glassSurface, glassTarget, nativeGlassCss, sidebarToneCss} from './glass-surface';
+import {foregroundInk, glassSurface, glassTarget, nativeGlassCss, webPaletteCss, type WebTarget} from './glass-surface';
 import type {Material} from './preferences';
 import {sidebarStart, sidebarEntry, sidebarTrigger, sidebarSettings, sidebarControls, sidebarFooter, sidebarListRow, updateButton} from './sidebar-glass-selectors';
 
@@ -116,24 +116,6 @@ const sharedTargets = [
     material: 'regular', lift: 'tool'}),
 ];
 
-// Calibrate dark Web bubbles when Chromium owns the background.
-function chatWallpaperBubbleCss(material: Material) {
-  const [highlight, brightness, saturation] = material === 'clear'
-    ? ['28%', '1.44', '.90']
-    : ['15%', '1.55', '1.04'];
-  const fill = `color-mix(in srgb, var(--dsh-glass-fill, var(--dsw-alias-bg-layer-1, Canvas)), var(--dsh-glass-light, white) ${highlight})`;
-  const filter = `brightness(${brightness}) saturate(${saturation})`;
-  return `
-:where(body[data-ds-dark-theme]) ${chat}:not([data-dsh-native-wallpaper]) ${bubbleFace}:not([data-dsh-native-glass]) {
-  --dsh-glass-surface-fill: ${fill};
-  --dsh-glass-backdrop-tone: ${filter};
-  --dsh-glass-refraction-finish: blur(0.8px) var(--dsh-glass-backdrop-tone);${material === 'regular' ? `
-  --dsh-glass-base-opacity: 46%;
-  --dsh-glass-edge-strength: .67;
-  --dsh-glass-edge-width: .82;` : ''}
-}`;
-}
-
 export function glassSurfaces(bubbleMaterial: Material) {
   const targets = [
     ...sharedTargets,
@@ -141,8 +123,8 @@ export function glassSurfaces(bubbleMaterial: Material) {
   ];
   return {
     nativeTargets: targets.map(({native}) => native),
-    webTargets: targets.map(({web}) => web),
-    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${sidebarToneCss}${targets.map(({webCss}) => webCss).join('\n')}\n${chatWallpaperBubbleCss(bubbleMaterial)}\n${surfaceStyles}\n}`,
+    webTargets: [...targets.map(({web}) => web), ...companionTargets],
+    css: `@layer dsh-liquid-glass {\n${nativeGlassCss}${webPaletteCss}${targets.map(({webCss}) => webCss).join('\n')}\n${surfaceStyles}\n}`,
   };
 }
 
@@ -151,12 +133,20 @@ const readingGlass = `:is(${readingCards}, ${thinkingHeader}, ${sessionPanel})`;
 // Companion controls are composed by the native segmented control and menu
 // adapters. Preserve their DOM hit targets and selection ink on handoff.
 const webTab = '[data-plugin-panel] [data-plugin-bar]:not([data-measuring]) [data-plugin-header-part="tabs"] > [role="tablist"]:not([data-dsh-native-segments]) > span[aria-hidden="true"]';
-const webMenuRow = `${menuSurface} button:not([data-dsh-native-glass], :disabled, [aria-disabled="true"]):is(
-  [role="menuitem"]:is(:hover, :focus-visible, ${hostClass('selectedFill')}),
+const menuButton = `${menuSurface} button:not([data-dsh-native-glass], :disabled, [aria-disabled="true"])`;
+const hoverMenuItem = `${menuButton}:is([role="menuitem"], [data-model-menu][role="menu"] [role="menuitemradio"])`;
+const selectedMenuItem = `${menuButton}:is(
+  [role="menuitem"]:is(:focus-visible, ${hostClass('selectedFill')}),
   [data-trigger-menu] [role="option"][aria-selected="true"],
   [data-model-menu][role="group"] [role="menuitemradio"][data-highlighted],
-  [data-model-menu][role="menu"] [role="menuitemradio"]:is(:hover, :focus-visible)
+  [data-model-menu][role="menu"] [role="menuitemradio"]:focus-visible
 )`;
+const webMenuRow = `:is(${hoverMenuItem}:hover, ${selectedMenuItem})`;
+const companionTargets: WebTarget[] = [
+  {selector: webTab, pane: 'chat', material: 'clear', hover: false},
+  {selector: hoverMenuItem, pane: 'chat', material: 'clear', hover: true},
+  {selector: selectedMenuItem, pane: 'chat', material: 'clear', hover: false},
+];
 const highlightedControls = `:is(${chatControls}, ${otherComposerTool})`;
 const surfaceStyles = `
 ${glassSurface(webTab, 'chat', 'clear', true)}
@@ -187,15 +177,13 @@ ${pluginSwitch}[aria-checked="true"], ${addPlugin} {
 }
 ${menuSurface}:not([data-dsh-native-glass]) {
   --dsh-glass-fill: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1));
-  --dsh-glass-opacity: 92%;
+  --dsh-glass-opacity: 22%;
 }
-
-${triggerMenu} > :first-child[aria-hidden="true"] {
-  --dsh-glass-filter: var(--dsh-reading-filter, blur(10px));
-}
-${triggerMenu} button[role="option"] {
-  /* A row must not inherit the full menu displacement map. */
-  --dsh-glass-filter: blur(6px);
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  /* Menu labels are siblings of the filtered backing. */
+  ${menuSurface}:not([data-dsh-native-glass]):has(> :first-child[data-dsh-bubble-lens]) {
+    ${foregroundInk}
+  }
 }
 
 /* The 0.3 content factory inserts a wrapper. The desktop bridge clears
@@ -265,6 +253,11 @@ ${addPlugin} {
 ${addPluginFace} {
   background: transparent !important;
 }
+/* These buttons supply their own contrasting label color and opaque tint. */
+${addPlugin}[data-dsh-bubble-lens], ${composerPrimary}[data-dsh-bubble-lens] {
+  -webkit-text-stroke-width: 0;
+  text-shadow: none;
+}
 @media (hover: hover) {
   ${addPluginFace}:hover {
     background: color-mix(in srgb, currentColor 9%, transparent) !important;
@@ -273,19 +266,10 @@ ${addPluginFace} {
 ${addPluginFace}:active {
   background: color-mix(in srgb, currentColor 15%, transparent) !important;
 }
-/* Keep the host's sticky positions, hit targets, scrolling and status colours.
-   AppKit is behind Chromium, so the stickies also need to blur DOM text. */
+/* The floating controls sample the transcript directly. Keep the compositor
+   seat transparent and let the individual reading surfaces own the blur. */
 ${composer} :is(${goal}, ${queue})::before {
   content: none !important;
-}
-${readingGlass} {
-  --dsh-glass-fill: var(--dsw-alias-bg-layer-1, Canvas);
-  --dsh-glass-opacity: 72%;
-  --dsh-glass-surface-fill: var(--dsh-glass-fill);
-  --dsh-glass-reflection: 24%;
-  /* Diffuse before displacement. Blurring a clipped SVG output leaves
-     partly transparent edges that reveal the original sharp glyphs. */
-  --dsh-glass-filter: var(--dsh-reading-filter, blur(8px)) !important;
 }
 ${thinkingHeader} {
   border-radius: var(--dsw-radius-sm, 8px) !important;
@@ -306,20 +290,17 @@ ${thinkingHeader}:hover:not(:disabled), ${thinkingHeader}:hover > [data-disclosu
     ${chat}[data-content-phase="active"] [data-composer-seat]:has(:is(${todo}, ${goal}, ${queue})) {
       background: linear-gradient(transparent, var(--dsw-alias-bg-base, Canvas) 72px) !important;
     }
-    /* AppKit sees the wallpaper only. Keep the Regular displacement and
-       diffusion above DOM text in both modes, including the first paint
-       before the size-specific SVG filter is ready. */
-    ${readingGlass} {
-      backdrop-filter: var(--dsh-glass-filter, blur(8px)) !important;
+    /* AppKit cannot see DOM text. Keep a local Web blur for native controls
+       and for the first paint before the size-specific Web lens is ready. */
+    ${readingGlass}:is([data-dsh-native-glass], :not([data-dsh-bubble-lens])) {
+      backdrop-filter: blur(8px) !important;
     }
     ${readingGlass}[data-dsh-native-glass] {
-      background-color: color-mix(in srgb, var(--dsh-glass-fill) var(--dsh-glass-opacity), transparent) !important;
-    }
-    ${readingCards} {
-      --dsh-glass-fill: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 88%, var(--dsw-alias-label-primary, CanvasText));
-      --dsh-glass-opacity: 64%;
+      background-color: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 72%, transparent) !important;
+      backdrop-filter: var(--dsh-reading-filter, blur(8px)) !important;
     }
     ${readingCards}[data-dsh-native-glass] {
+      background-color: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 57%, var(--dsw-alias-label-primary, CanvasText) 7%) !important;
       box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%),
         inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent) !important;
     }
@@ -332,7 +313,7 @@ ${sidebarStart}, ${guideCard} {
 }
 [data-dsh-native-wallpaper="sidebar"] ${sidebarStart} {
   /* The wallpaper is in AppKit and unavailable to Chromium's backdrop filter. */
-  --dsh-glass-filter: none !important;
+  backdrop-filter: none !important;
 }
 /* Let the sidebar root own both gutters. The host adds a second inset
    to New Session and the usage badge extends beyond its footer slot. */

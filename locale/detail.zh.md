@@ -1,4 +1,4 @@
-为 DeepSeek Harness 添加跟随当前主题配色的玻璃效果。
+默认使用 Web 玻璃，安装独立插件后即可在「设置 → Liquid Glass」选择用户气泡的 Clear 或 Regular 材质。
 
 ## 安装
 
@@ -9,4 +9,4 @@
     plugin --profile desktop add "/path/to/local-dsh-liquid-glass-0.1.0.tgz"
   ```
 
-- **原生玻璃版**：从 [GitHub Releases](https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass/releases) 下载 DMG，将应用拖入「应用程序」。插件已内置。
+- **原生玻璃版**：从 [GitHub Releases](https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass/releases) 下载 DMG，将应用拖入「应用程序」。插件已内置，在设置中开启「优先使用原生玻璃」即可使用 AppKit。

@@ -111,7 +111,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     document.body.append(startupCover);
     const style = document.querySelector('style'), calls = [];
     const rules = ${JSON.stringify(targets)};
-    style.dataset.dshNativeTargets = JSON.stringify(rules.map(rule => rule.selector.includes('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
+    const nativeManifest = JSON.stringify(rules.map(rule => rule.selector.includes('[data-message-bubble]') ? {...rule, material:'regular'} : rule));
     style.textContent = ${JSON.stringify(css)};
     const wallpaper = document.createElement('canvas');
     wallpaper.width = 120;
@@ -159,7 +159,7 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
     };
     let selectPluginTab, nativePluginTabs, acceptPluginTabs = true;
     window.dshGlassPilot = {
-      available: async () => true,
+      available: async () => { calls.push('available'); return true; },
       onPluginTabSelected: fn => { selectPluginTab = fn; },
       setPluginTabs: config => {
         nativePluginTabs = acceptPluginTabs ? config : null;
@@ -196,6 +196,13 @@ async function checkSidebarWallpaper(cdp, chromium, renderer, {css, targets}) {
   `);
   assert.ok(await evaluate('webGlass() && webSamplesWallpaper()'), 'Web glass must initially sample the sidebar wallpaper');
   await evaluate(renderer);
+  assert.ok(await evaluate(`(async () => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('scroll'));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return calls.length === 0 && !selectPluginTab && !marked() && !glass();
+  })()`), 'Web mode must not request native IPC, including during startup and focus changes');
+  await evaluate('style.dataset.dshNativeTargets = nativeManifest');
   await poll(() => evaluate(`calls.includes('upload') && calls.includes('geometry') &&
     paintTurn >= handoffs.find(([event]) => event === 'remove')[1] + 4`),
     'AppKit did not stage a backdrop behind the startup cover', chromium);
@@ -1173,6 +1180,82 @@ async function checkPluginTabs(cdp, evaluate, chromium) {
     'More must fall back to Web glass when hidden', chromium);
 }
 
+// A computed url() can still be a no-op. Compare the same live DOM text
+// through the actual packaged lens with and without its displacement.
+async function checkTextRefraction(cdp, evaluate, chromium, lensInstalled, material) {
+  const clip = {x: 48, y: 64, width: 256, height: 94, scale: 1};
+  await evaluate(`(() => {
+    const scene = document.createElement('div');
+    scene.id = 'glass-text-scene';
+    scene.dataset.conversationRegion = 'chat';
+    scene.style.cssText = 'position:fixed;left:48px;top:64px;width:256px;height:94px;z-index:100000;' +
+      'isolation:isolate;overflow:hidden;background:#353048;color:#fff;font:600 16px/18px monospace';
+    const words = document.createElement('div');
+    words.textContent = 'ABC 0123456 def 黑白折射 '.repeat(20);
+    scene.append(words);
+    const face = document.createElement('div');
+    face.id = 'glass-text-lens';
+    face.dataset.messageBubble = '';
+    face.style.cssText = 'position:absolute;inset:0;border-radius:20px;display:grid;place-items:center;color:white';
+    face.textContent = 'Glass';
+    scene.append(face);
+    document.body.append(scene);
+  })()`);
+  try {
+    await poll(() => evaluate(lensInstalled('#glass-text-lens', material)), 'Missing text test lens', chromium);
+    const sample = async () => {
+      await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+      const {data} = await cdp.call('Page.captureScreenshot', {format: 'png', clip});
+      return data;
+    };
+    const active = await sample();
+    await evaluate(`(() => {
+      const face = document.getElementById('glass-text-lens');
+      const lens = document.getElementById(face.dataset.dshBubbleLens);
+      const bend = lens.querySelector('feDisplacementMap');
+      bend.dataset.previous = bend.getAttribute('scale');
+      bend.setAttribute('scale', '0.001');
+    })()`);
+    const straight = await sample();
+    const stats = await evaluate(`(async () => {
+      const face = document.getElementById('glass-text-lens');
+      const lens = document.getElementById(face.dataset.dshBubbleLens);
+      const bend = lens.querySelector('feDisplacementMap');
+      bend.setAttribute('scale', bend.dataset.previous);
+      delete bend.dataset.previous;
+      async function pixels(data) {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = ${clip.width};
+        canvas.height = ${clip.height};
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return context.getImageData(0, 0, canvas.width, canvas.height).data;
+      }
+      const a = await pixels(${JSON.stringify(active)});
+      const b = await pixels(${JSON.stringify(straight)});
+      let edge = 0, center = 0, samples = 0;
+      for (let y = 2; y < 12; y++) {
+        for (let x = 30; x < 226; x++) {
+          const offset = (y * 256 + x) * 4;
+          const middle = offset + 40 * 256 * 4;
+          edge += Math.abs(a[offset] - b[offset]);
+          center += Math.abs(a[middle] - b[middle]);
+          samples++;
+        }
+      }
+      return {edge: edge / samples, center: center / samples};
+    })()`);
+    console.log(`Web ${material} text displacement MAE: rim ${stats.edge.toFixed(2)}, center ${stats.center.toFixed(2)}.`);
+    assert.ok(stats.edge > 2 && stats.center < 2,
+      `${material} must bend lower text at the edge while preserving upper text. ${JSON.stringify(stats)}`);
+  } finally {
+    await evaluate('document.getElementById("glass-text-scene").remove()');
+  }
+}
+
 async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   async function evaluate(expression) {
     const {result, exceptionDetails} = await cdp.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
@@ -1263,24 +1346,18 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
     'Returning to history must release the row to host layout', chromium);
   await evaluate("document.querySelector('#web-glass-fixture').scrollTop = 0");
   await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)), 'Return to the visible bubble', chromium);
-  const [webTone, nativeTone] = await evaluate(`(() => {
-    const fixture = document.querySelector('#web-glass-fixture');
+  assert.deepEqual(await evaluate(`(() => {
     const bubble = document.querySelector('#web-glass-bubble');
-    const dark = document.body.getAttribute('data-ds-dark-theme');
-    const read = () => getComputedStyle(bubble).backdropFilter;
-    document.body.setAttribute('data-ds-dark-theme', '');
-    try {
-      const web = read();
-      fixture.setAttribute('data-dsh-native-wallpaper', 'chat');
-      return [web, read()];
-    } finally {
-      fixture.removeAttribute('data-dsh-native-wallpaper');
-      if (dark === null) document.body.removeAttribute('data-ds-dark-theme');
-      else document.body.setAttribute('data-ds-dark-theme', dark);
-    }
-  })()`);
-  assert.match(webTone, /brightness/);
-  assert.doesNotMatch(nativeTone, /brightness/, 'Do not tone the native wallpaper twice');
+    const lens = document.getElementById(bubble.dataset.dshBubbleLens);
+    const bend = lens.querySelector('feDisplacementMap');
+    const css = getComputedStyle(bubble);
+    const pixel = document.createElement('canvas').getContext('2d');
+    pixel.fillStyle = css.backgroundColor;
+    pixel.fillRect(0, 0, 1, 1);
+    return [bend?.getAttribute('xChannelSelector'), bend?.getAttribute('yChannelSelector'),
+      Number(bend?.getAttribute('scale')) > 0, lens.querySelectorAll('feImage').length,
+      pixel.getImageData(0, 0, 1, 1).data[3], css.backgroundImage, css.filter];
+  })()`), ['R', 'A', true, 2, 0, 'none', 'none'], 'Optics must apply once to the backdrop and leave the foreground sharp');
   const supportsCornerShape = await evaluate('CSS.supports("corner-shape", "round")');
   const cornerStyle = selector => evaluate(`(() => {
     const css = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
@@ -1288,11 +1365,20 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   })()`);
   if (supportsCornerShape) {
     assert.deepEqual(await cornerStyle('#web-glass-bubble'), ['round', '12px']);
-    await cdp.call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-transparency', value: 'reduce'}]});
-    try {
-      assert.deepEqual(await cornerStyle('#web-glass-bubble'), ['superellipse(1.5)', '12px']);
-    } finally {
-      await cdp.call('Emulation.setEmulatedMedia', {features: []});
+    for (const [name, value] of [['prefers-reduced-transparency', 'reduce'], ['prefers-contrast', 'more']]) {
+      await cdp.call('Emulation.setEmulatedMedia', {features: [{name, value}]});
+      try {
+        await poll(() => evaluate(`(() => {
+          const bubble = document.querySelector('#web-glass-bubble');
+          return !document.querySelector('svg[data-dsh-refraction]') &&
+            !bubble.hasAttribute('data-dsh-bubble-lens') && !bubble.style.getPropertyValue('--dsh-glass-lens') &&
+            getComputedStyle(bubble).backdropFilter === 'none';
+        })()`), `${name} did not release Web lenses`, chromium);
+        assert.deepEqual(await cornerStyle('#web-glass-bubble'), ['superellipse(1.5)', '12px']);
+      } finally {
+        await cdp.call('Emulation.setEmulatedMedia', {features: []});
+      }
+      await poll(() => evaluate(lensInstalled('#web-glass-bubble', bubbleMaterial)), 'Glass did not resume', chromium);
     }
   }
   assert.ok(await evaluate(`!document.querySelector('#web-glass-offscreen').hasAttribute('data-dsh-bubble-lens') &&
@@ -1323,27 +1409,19 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   const reading = ['#selection', '#thinking', '#bottom', '#todo', '#goal', '#queue', '#activity'];
   await poll(() => evaluate(reading.map(id => lensInstalled(id, 'regular')).join(' && ')),
     'Reading surfaces must keep Regular even when bubbles use Clear', chromium);
-  assert.ok(await evaluate(`document.querySelectorAll('#web-glass-fixture [data-dsh-bubble-lens]').length === ${reading.length} &&
-    ${JSON.stringify(reading)}.every(id => getComputedStyle(document.querySelector(id)).backdropFilter.includes('blur(8px)'))`),
-    'Regular lenses must blur text passing underneath the header and dock');
-  assert.ok(await evaluate(`(() => {
-    const paint = id => {
-      const css = getComputedStyle(document.querySelector(id));
-      return [css.backgroundColor, css.backgroundImage, css.boxShadow, css.backgroundSize];
-    };
-    const quote = paint('#selection');
-    return JSON.stringify(quote) === JSON.stringify(paint('#todo')) &&
-      quote[1].includes('radial-gradient') && quote[3].includes('36%') && quote[3].includes('55%');
-  })()`), 'Selection and Todo must share the same size-limited Regular highlights');
   assert.ok(await evaluate(`(() => {
     const layers = ${JSON.stringify(reading)}.map(id => document.querySelector(id));
-    const filters = () => layers.map(el => getComputedStyle(el).backdropFilter);
-    const before = filters();
+    const web = layers.every(el => {
+      const lens = document.getElementById(el.dataset.dshBubbleLens);
+      return lens?.querySelectorAll('feGaussianBlur').length === 2 &&
+        getComputedStyle(el).backdropFilter.includes(lens.id) && getComputedStyle(el).textShadow !== 'none';
+    });
     layers.forEach(el => el.setAttribute('data-dsh-native-glass', ''));
-    const during = filters();
+    const native = layers.every(el => getComputedStyle(el).backdropFilter.includes('blur(8px)'));
     layers.forEach(el => el.removeAttribute('data-dsh-native-glass'));
-    return before.every((filter, i) => filter.startsWith('blur(8px) url(') && filter.includes('#dsh-reading-backdrop') && filter === during[i]);
-  })()`), 'Regular DOM refraction must stay active across native handoff');
+    return web && native && layers.every(el =>
+      getComputedStyle(el).backdropFilter.includes(el.dataset.dshBubbleLens));
+  })()`), 'Reading controls need refracted DOM text in Web mode and a protected backdrop in native mode');
   assert.ok(await evaluate(`['#process', '#compact'].every(id => {
     const row = document.querySelector(id);
     return !row.hasAttribute('data-dsh-bubble-lens') && getComputedStyle(row).backdropFilter === 'none';
@@ -1362,6 +1440,27 @@ async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
   await poll(() => evaluate("!document.querySelector('#web-glass-fixture :is(#thinking,#process)[data-dsh-bubble-lens]')"),
     'Collapsed rows must release their lenses', chromium);
   await evaluate("document.querySelector('#web-glass-fixture').remove()");
+  await checkTextRefraction(cdp, evaluate, chromium, lensInstalled, bubbleMaterial);
+  if (bubbleMaterial === 'clear') {
+    // At 3x, an uncorrected 128/255 neutral offset moves the entire center
+    // by a physical pixel on a wide Clear lens.
+    const viewport = {width: 1280, height: 800, mobile: false};
+    await cdp.call('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor: 3});
+    try {
+      await checkTextRefraction(cdp, evaluate, chromium, lensInstalled, bubbleMaterial);
+    } finally {
+      await cdp.call('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor: 1});
+    }
+  }
+  await evaluate(`document.body.insertAdjacentHTML('beforeend',
+    '<div id="glass-menu" data-menu-material="translucent" role="menu" data-anchor-side="bottom" style="position:fixed;inset:20px auto auto 20px;width:230px;height:90px">' +
+    '<div id="menu-backing" aria-hidden="true" style="position:absolute;inset:0;border-radius:14px"></div>' +
+    '<button id="menu-choice" role="menuitem" class="test_selectedFill" style="position:relative;width:210px;height:35px">Choice</button></div>')`);
+  await poll(() => evaluate(lensInstalled('#menu-backing', 'regular') + ' && ' + lensInstalled('#menu-choice')),
+    'The menu backing and selection need independent Web lenses', chromium);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#glass-menu')).backdropFilter"), 'none',
+    'A filter on the portal root would reparent fixed submenus');
+  await evaluate("document.querySelector('#glass-menu').remove()");
 }
 
 export async function checkStandalone(scratch, archive, manifest) {
@@ -1441,11 +1540,34 @@ export async function checkStandalone(scratch, archive, manifest) {
       });
       return result?.value === true;
     }, 'Standalone Client did not mount on the real DSH web page', chromium);
+    const {result: web} = await cdp.call('Runtime.evaluate', {
+      expression: '!document.querySelector("style[data-dsh-native-targets], style[data-dsh-plugin-tabs]")',
+    });
+    assert.equal(web.value, true, 'The default Web plugin must not publish a native manifest');
     await checkStandaloneRefraction(cdp, chromium, 'clear');
     await cdp.call('Runtime.evaluate', {expression: "localStorage.setItem('dsh-liquid-glass-material-v1', 'regular')"});
     await cdp.call('Page.reload');
     await checkStandaloneRefraction(cdp, chromium, 'regular');
     console.log('The real DSH Client installed both bubble materials and kept shared Clear lenses on sidebar and hovered controls without the native bridge.');
+    await cdp.call('Page.enable');
+    await cdp.call('Runtime.evaluate', {expression: "localStorage.setItem('dsh-liquid-glass-native-v1', 'true')"});
+    const mockBridge = await cdp.call('Page.addScriptToEvaluateOnNewDocument', {source: `
+      window.dshGlassPilot = {available() { throw Error('Unexpected probe from the plugin'); }};
+    `});
+    await cdp.call('Page.reload');
+    await poll(async () => {
+      const {result} = await cdp.call('Runtime.evaluate', {returnByValue: true, expression: `[
+        typeof window.dshGlassPilot?.available, localStorage.getItem('dsh-liquid-glass-native-v1'),
+        !!document.querySelector('style[data-dsh-liquid-glass]'), !!document.querySelector('style[data-dsh-native-targets]')
+      ]`});
+      const [bridge, preference, mounted, published] = result.value ?? [];
+      if (bridge === 'function' && mounted) {
+        assert.equal(preference, 'true');
+        assert.ok(published, 'Bridge was present before the Client mounted, but its manifest was missing');
+      }
+      return published;
+    }, 'Explicit native preference did not publish the Desktop manifest', chromium);
+    await cdp.call('Page.removeScriptToEvaluateOnNewDocument', {identifier: mockBridge.identifier});
     const renderer = readFileSync(join(profile, 'node_modules', manifest.name, 'desktop/renderer.js'), 'utf8');
     const {result} = await cdp.call('Runtime.evaluate', {returnByValue: true, expression: `(() => {
       const style = document.querySelector('style[data-dsh-liquid-glass]');
