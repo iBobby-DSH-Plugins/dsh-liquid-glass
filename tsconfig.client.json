@@ -18,7 +18,6 @@
     "src/**/*.tsx"
   ],
   "exclude": [
-    "src/index.ts",
-    "src/repack-host.ts"
+    "src/index.ts"
   ]
 }

@@ -17,17 +17,10 @@
     "THIRD-PARTY-NOTICES.txt",
     "lib",
     "src",
-    "desktop/bridge.cjs",
-    "desktop/build-pilot.sh",
-    "desktop/desktop.mjs",
-    "desktop/fixture.mjs",
-    "desktop/patch-pilot.mjs",
-    "desktop/renderer.js",
-    "desktop/underlay.m",
-    "desktop/upstream.json"
+    "docs"
   ],
   "engines": {
-    "dsh": "0.3.0-rc.1 || 0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {

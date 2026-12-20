@@ -1,7 +1,6 @@
 import {lensAttributes} from './glass-refraction';
 import type {Material} from './preferences';
 
-const nativeGlass = '[data-dsh-native-glass]';
 export type WebTarget = {selector: string; pane: keyof typeof lensAttributes; material: Material; hover: boolean};
 type WebLift = 'control' | 'card' | 'tool' | 'badge';
 type EdgeProfile = {top: number[]; bottom: number[]};
@@ -59,37 +58,21 @@ function edgeReflection(light: string, {top, bottom}: EdgeProfile) {
   return `linear-gradient(to bottom, ${[...topStops, ...bottomStops].join(', ')})`;
 }
 
-export const nativeGlassCss = `
-${nativeGlass} {
-  /* A Web fill can drift away from its native glass view when the page scrolls. */
-  background: transparent !important;
-}
-`;
-
-export function glassTarget({selector, pane = 'chat', scope, material = 'clear', tint, portal, compact, lift, anchor, transient, hover = false}: {
+export function glassTarget({selector, pane = 'chat', material = 'clear', portal, compact, lift, hover = false}: {
   selector: string;
   pane?: 'sidebar' | 'chat';
-  scope?: 'plugins';
   material?: Material;
-  tint?: `--${string}`;
   portal?: 'menu';
   compact?: boolean;
   lift?: WebLift;
-  anchor?: boolean;
-  transient?: boolean;
   hover?: boolean;
 }) {
   const activeSelector = hover ? `:is(${selector}):hover` : selector;
   // Blur the menu backing only. A filter on the portal would reparent fixed submenus.
   const backing = portal === 'menu' ? ' > :first-child[aria-hidden="true"]' : '';
-  const surface = `:is(${activeSelector}):not(${nativeGlass})${backing}`;
   return {
-    // The desktop renderer resolves hover separately from target eligibility.
-    native: {selector, pane, material, ...(scope ? {scope} : {}), ...(tint ? {tint} : {}),
-      ...(portal ? {portal} : {}), ...(anchor ? {anchor} : {}),
-      ...(transient ? {transient} : {}), ...(hover ? {hover} : {})},
     web: {selector: selector + backing, pane, material, hover} satisfies WebTarget,
-    webCss: glassSurface(surface, pane, material, compact, hover, lift),
+    css: glassSurface(`:is(${activeSelector})${backing}`, pane, material, compact, hover, lift),
   };
 }
 
@@ -128,8 +111,8 @@ export function glassSurface(surface: string, pane: WebTarget['pane'], material:
     box-shadow: none !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;`;
-  // Keep the wallpaper's color visible through Regular. Match the brighter
-  // AppKit material in light mode while limiting bright backdrops in dark mode.
+  // Keep the wallpaper's color visible through Regular. Lift the material
+  // in light mode while limiting bright backdrops in dark mode.
   const regularTone = material === 'regular' ? `
 ${surface} {
   --dsh-glass-backdrop-tone: brightness(1.09) saturate(1.4);
@@ -152,8 +135,8 @@ ${surface} {
     ${rim} color-mix(in srgb, ${light} ${tone.sideRim}, transparent) !important;` : ''}
 }
 `;
-  // Native Clear lifts the dark sidebar backdrop. A pale, low-opacity fill
-  // plus a small backdrop adjustment matches that lift across wallpaper tones.
+  // Clear lifts the dark sidebar backdrop. A pale, low-opacity fill
+  // plus a small backdrop adjustment adds that lift across wallpaper tones.
   const darkSidebarClear = material === 'clear' && pane === 'sidebar' ? `
 :where(body[data-ds-dark-theme]) ${surface} {
   --dsh-glass-surface-fill: color-mix(in srgb, white var(--dsh-glass-clear-highlight-mix, var(--dsh-glass-sidebar-highlight)), var(--dsh-glass-fill, ${base}));
@@ -187,7 +170,7 @@ ${darkSidebarClear}
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
     ${surface} {
-      /* Use a circular arc to match AppKit more closely while keeping the DSH radius. */
+      /* Use a circular arc that keeps the DSH radius. */
       corner-shape: round !important;
     }
     /* The filter already includes the material tone and specular rim. Only

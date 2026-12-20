@@ -3,8 +3,7 @@ import React, {useMemo, useState, useSyncExternalStore} from 'react';
 import type {ComponentType} from 'react';
 import {WebRefraction} from './web-refraction';
 import {glassSurfaces} from './surfaces';
-import {enabledKey, materialKey, preferNativeKey, readMaterial, type Material} from './preferences';
-import {RepackAction} from './repack-client';
+import {enabledKey, materialKey, readMaterial, type Material} from './preferences';
 
 type Slot = {name: string; id: string; order: number; label?: string};
 interface ClientContext {
@@ -17,15 +16,13 @@ interface ClientContext {
 export const inject = ['slots'];
 
 export function apply(ctx: ClientContext) {
-  const hasBridge = typeof (window as Window & {dshGlassPilot?: {available?: unknown}}).dshGlassPilot?.available === 'function';
-  type Settings = {enabled: boolean; bubbleMaterial: Material; preferNative: boolean};
-  const keys = {enabled: enabledKey, bubbleMaterial: materialKey, preferNative: preferNativeKey};
-  let settings: Settings = {enabled: true, bubbleMaterial: 'clear', preferNative: false};
+  type Settings = {enabled: boolean; bubbleMaterial: Material};
+  const keys = {enabled: enabledKey, bubbleMaterial: materialKey};
+  let settings: Settings = {enabled: true, bubbleMaterial: 'clear'};
   try {
     settings = {
       enabled: localStorage.getItem(enabledKey) !== 'false',
       bubbleMaterial: readMaterial(localStorage),
-      preferNative: hasBridge && localStorage.getItem(preferNativeKey) === 'true',
     };
     localStorage.setItem(materialKey, settings.bubbleMaterial);
   } catch {
@@ -44,20 +41,17 @@ export function apply(ctx: ClientContext) {
   }
 
   function GlassSurfaces() {
-    const {enabled, bubbleMaterial, preferNative} = useSyncExternalStore(subscribe, snapshot);
-    const {nativeTargets, webTargets, css} = useMemo(() => glassSurfaces(bubbleMaterial), [bubbleMaterial]);
+    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
+    const {webTargets, css} = useMemo(() => glassSurfaces(bubbleMaterial), [bubbleMaterial]);
     if (!enabled) return null;
     return <>
-      <style data-dsh-liquid-glass="" data-dsh-plugin-tabs={preferNative ? '' : undefined}
-        data-dsh-native-targets={preferNative ? JSON.stringify(nativeTargets) : undefined}>
-        {css}
-      </style>
+      <style data-dsh-liquid-glass="">{css}</style>
       <WebRefraction key={bubbleMaterial} targets={webTargets}/>
     </>;
   }
 
   function GlassSettings() {
-    const {enabled, bubbleMaterial, preferNative} = useSyncExternalStore(subscribe, snapshot);
+    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
     const [open, setOpen] = useState(false);
     const materials = [{id: 'clear', label: 'Clear（通透）'}, {id: 'regular', label: 'Regular（标准）'}];
     return <section style={{display: 'grid', gap: 24, maxWidth: 720, color: 'var(--dsw-alias-label-primary)'}}>
@@ -80,12 +74,7 @@ export function apply(ctx: ClientContext) {
             {materials.find(item => item.id === bubbleMaterial)?.label}<IconChevronDownOutlineRegular />
           </Button>} />
       </div>}
-      {enabled && hasBridge && <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
-        优先使用原生玻璃
-        <Switch checked={preferNative} label="优先使用原生玻璃"
-          onChange={value => update('preferNative', value)}/>
-      </div>}
-      {enabled && !preferNative && <p>当前使用 Web 玻璃。</p>}
+      {enabled && <p>当前使用 Web 玻璃。</p>}
     </section>;
   }
 
@@ -93,7 +82,4 @@ export function apply(ctx: ClientContext) {
     ctx.slots.inject(name, () => ctx.slots.register({name, id, order, label}, component));
   register('shell.overlay', 'dsh-liquid-glass-surfaces', 10, GlassSurfaces);
   register('settings.section', 'dsh-liquid-glass-settings', 1060, GlassSettings, 'Liquid Glass');
-  ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
-    name: 'plugins.detail.actions', id: 'dsh-liquid-glass-repack', order: 0,
-  }, RepackAction));
 }
