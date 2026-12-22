@@ -1,5 +1,7 @@
 {
   "meta": {
-    "detail": "locale/detail.zh.md"
+    "detail": "locale/detail.zh.md",
+    "title": "液态玻璃",
+    "description": "为会话界面添加可调节的玻璃折射、透明与高光效果。"
   }
 }

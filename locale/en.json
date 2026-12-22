@@ -1,5 +1,7 @@
 {
   "meta": {
-    "detail": "locale/detail.en.md"
+    "detail": "locale/detail.en.md",
+    "title": "Liquid Glass",
+    "description": "Add adjustable refraction, transparency and highlights to the chat interface."
   }
 }
