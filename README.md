@@ -38,3 +38,7 @@ pnpm check
 `pnpm check:dist` 会在临时目录重建并比较所有运行文件、检查实际 `.tgz`，然后使用隔离的 Profile 验证安装、Host 加载和 Web Client 渲染。`pnpm check` 一并运行类型检查和单元测试。这两个命令需要 macOS、DSH Desktop、Chrome 和本地回环连接。可用 `DSH_GLASS_STOCK_APP` 指定 DSH `.app`，用 `DSH_GLASS_CHROME` 指定 Chrome 可执行文件。也可以单独执行 `pnpm typecheck` 和 `pnpm test`。
 
 Web 玻璃的实现与校准验收见 [docs/web-glass.md](./docs/web-glass.md)。
+
+## 许可
+
+本仓库原创代码与文档采用 [MITNC-1.0](LICENSE)。改编自 GANSGX/liquid-glass-css 的用户消息气泡样式继续按 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) 中的 MIT 许可提供，不在 MITNC 范围内。

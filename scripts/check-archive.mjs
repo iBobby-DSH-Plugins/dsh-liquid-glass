@@ -16,7 +16,7 @@ export async function checkArchive(root, scratch, sourceFiles) {
   ], {cwd: root, encoding: 'utf8'}));
   const archive = join(scratch, result.filename);
   const detailFiles = ['locale/en.json', 'locale/zh.json', 'locale/detail.en.md', 'locale/detail.zh.md', 'docs/web-glass.md'];
-  const expected = new Set(['package.json', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...detailFiles, ...sourceFiles]);
+  const expected = new Set(['package.json', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'cordis.patch.yml', ...detailFiles, ...sourceFiles]);
   const entries = execFileSync('tar', ['-tzf', archive], {encoding: 'utf8'}).trim().split('\n');
   assert.deepEqual(entries.sort(), [...expected].map(file => `package/${file}`).sort(), 'Packaged file list differs');
   const extracted = join(scratch, 'archive');

@@ -1,3 +1,5 @@
+This repository is mixed-license. Original code and documentation are licensed under [MITNC-1.0](LICENSE). The following adapted styling remains under the MIT License and is not covered by MITNC-1.0.
+
 Portions of user message bubble glass styling are adapted from:
 GANSGX/liquid-glass-css
 https://github.com/GANSGX/liquid-glass-css
