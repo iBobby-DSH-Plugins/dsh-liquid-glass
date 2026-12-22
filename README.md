@@ -14,13 +14,13 @@ DeepSeek Harness 的外观插件，用 Web 绘制 Clear 和 Regular 玻璃，直
 
 ## 安装独立插件
 
-准备预构建的 `local-dsh-liquid-glass-0.1.0.tgz`。如果手上只有源码仓库，在仓库里运行 `npm pack` 即可把 Git 中的预构建文件打成安装包。
+准备预构建的 `local-dsh-liquid-glass-0.2.1.tgz`。如果手上只有源码仓库，在仓库里运行 `npm pack` 即可把 Git 中的预构建文件打成安装包。
 
 首次使用时，先打开官方 DeepSeek Harness Desktop，让它初始化 `desktop` Profile。完全退出应用后，用应用自带的 CLI 安装。应用或安装包放在其他目录时替换对应路径。
 
 ```sh
 "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
-  plugin --profile desktop add "/absolute/path/to/local-dsh-liquid-glass-0.1.0.tgz"
+  plugin --profile desktop add "/absolute/path/to/local-dsh-liquid-glass-0.2.1.tgz"
 ```
 
 重新打开 DeepSeek Harness 后，可在「设置 → Liquid Glass」关闭或开启玻璃效果，并选择用户气泡材质。应用自带运行所需的工具，安装插件无需系统 Node.js 或编译。源码和分发包的第三方许可见 [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt)。

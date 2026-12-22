@@ -14,6 +14,7 @@ function load(storage, react = React) {
   assert.equal(module.id, '@local/dsh-liquid-glass');
   return module.factory(specifier => {
     if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return {Switch: 'button', Menu: 'menu', Button: 'button', IconChevronDownOutlineRegular: 'svg'};
+    if (specifier === 'react-dom') return {flushSync: callback => callback()};
     assert.equal(specifier, 'react');
     return react;
   });

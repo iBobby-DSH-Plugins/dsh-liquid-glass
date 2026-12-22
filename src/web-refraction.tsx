@@ -1,4 +1,5 @@
 import React, {useEffect, useId, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {createDisplacementMap} from './glass-optics';
 import {lensAttributes, RefractionFilters, type Lens} from './glass-refraction';
 import {trackHistoryVisibility} from './history-visibility';
@@ -62,6 +63,12 @@ function VisibleLenses({targets}: {targets: WebTarget[]}) {
     let pointer: Element | null = Array.from(document.querySelectorAll(':hover')).at(-1) ?? null;
     let frame = 0;
     let rescan = true;
+    // The SVG filter is committed by a later React render. Activating the CSS
+    // url(#id) in the same animation frame paints before that filter exists,
+    // leaving a frame with no backdrop blur. Keep the CSS fallback until the
+    // filter element is actually in the document, then bind the lens.
+    const pending = new Set<Element>();
+    const requested = new Set<Lens>();
 
     function schedule() {
       if (!frame) frame = requestAnimationFrame(refresh);
@@ -110,7 +117,17 @@ function VisibleLenses({targets}: {targets: WebTarget[]}) {
         track(element);
       }
       for (const [element, target] of next) {
-        if (!observed.has(element)) intersections.observe(element);
+        if (!observed.has(element)) {
+          intersections.observe(element);
+          // IntersectionObserver reports after the first paint. Seed targets
+          // that are wholly in the viewport so their lens can land in that
+          // paint; clipped targets still wait for the observer.
+          const bounds = element.getBoundingClientRect();
+          if (bounds.width > 0 && bounds.height > 0 && bounds.top >= 0 && bounds.left >= 0 &&
+              bounds.bottom <= window.innerHeight && bounds.right <= window.innerWidth) {
+            visible.add(element);
+          }
+        }
         if (observed.get(element) !== target) {
           observed.set(element, target);
           if (visible.has(element)) dirty.add(element);
@@ -155,6 +172,11 @@ function VisibleLenses({targets}: {targets: WebTarget[]}) {
 
     function refresh() {
       frame = 0;
+      if (pending.size) {
+        for (const element of pending) dirty.add(element);
+        pending.clear();
+      }
+      requested.clear();
       if (rescan) {
         rescan = false;
         history.sync();
@@ -184,7 +206,13 @@ function VisibleLenses({targets}: {targets: WebTarget[]}) {
           if (previous.width === width && previous.height === height) continue;
           const id = moving.get(element) ?? `${prefix}-${material}-motion-${++motionId}`;
           moving.set(element, id);
-          assign(element, attribute, {...previous, id, width, height});
+          const lens = {...previous, id, width, height};
+          if (!document.getElementById(lens.id)) {
+            requested.add(lens);
+            pending.add(element);
+            continue;
+          }
+          assign(element, attribute, lens);
           continue;
         }
         moving.delete(element);
@@ -203,18 +231,40 @@ function VisibleLenses({targets}: {targets: WebTarget[]}) {
           lens = {id, ...map, width, height, material};
           maps.set(id, lens);
         }
+        if (!document.getElementById(lens.id)) {
+          requested.add(lens);
+          pending.add(element);
+          continue;
+        }
         assign(element, attribute, lens);
       }
       dirty.clear();
-      const next = new Set(assignments.values());
+      const next = new Set([...assignments.values(), ...requested]);
       // Keep only a small warm cache to reuse maps when moving between equally sized rows.
       for (const [id, lens] of maps) {
         if (maps.size <= next.size + 24) break;
         if (!next.has(lens)) maps.delete(id);
       }
-      if (next.size !== active.size || [...next].some(lens => !active.has(lens))) {
+      const changed = next.size !== active.size || [...next].some(lens => !active.has(lens));
+      if (changed) {
         active = next;
-        setLenses([...active]);
+        // A filter requested in this frame must be in the DOM before this
+        // frame paints. Flush that small state update so the retry below can
+        // bind the lens without spending a whole animation frame on the CSS
+        // fallback.
+        if (pending.size) flushSync(() => setLenses([...active]));
+        else setLenses([...active]);
+      }
+      if (pending.size) {
+        if (!changed) {
+          // The state update did not commit the new filter: retry next frame
+          // instead of spinning in this callback.
+          schedule();
+          return;
+        }
+        for (const element of pending) dirty.add(element);
+        pending.clear();
+        refresh();
       }
     }
 

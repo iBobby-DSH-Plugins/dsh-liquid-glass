@@ -11,7 +11,7 @@ await build({
 await build({
  entry: ["src/client.tsx"], tsconfig: "tsconfig.client.json", outDir: 'lib', platform: 'browser', format: 'cjs',
  target: 'es2022', sourcemap: true, clean: false, dts: false,
- deps: { neverBundle: ["react","@deepseek-ai/dsh-client-ui-primitives"] },
+ deps: { neverBundle: ["react","react-dom","@deepseek-ai/dsh-client-ui-primitives"] },
  outputOptions: {
    entryFileNames: 'client.js',
    banner: 'window.__ModuleLoader__.load({ id: \"@local/dsh-liquid-glass\", factory: (require) => {',

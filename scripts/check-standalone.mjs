@@ -357,12 +357,47 @@ export async function checkStandaloneRefraction(cdp, chromium, bubbleMaterial) {
       await cdp.call('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor: 1});
     }
   }
-  await evaluate(`document.body.insertAdjacentHTML('beforeend',
+  await evaluate(`(() => {
+    window.__menuLensBindings = [];
+    window.__menuLensObserver = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.target.id !== 'menu-backing' && record.target.id !== 'menu-choice') continue;
+        const id = record.target.getAttribute('data-dsh-bubble-lens') ?? record.target.getAttribute('data-dsh-sidebar-lens');
+        if (id) window.__menuLensBindings.push({
+          target: record.target.id,
+          filterMounted: Boolean(document.getElementById(id)),
+        });
+      }
+    });
+    window.__menuLensObserver.observe(document.body, {
+      subtree: true, attributes: true, attributeFilter: ['data-dsh-bubble-lens', 'data-dsh-sidebar-lens'],
+    });
+  })()`);
+  const firstMenuFrame = await evaluate(`(async () => {
+    document.body.insertAdjacentHTML('beforeend',
     '<div id="glass-menu" data-menu-material="translucent" role="menu" data-anchor-side="bottom" style="position:fixed;inset:20px auto auto 20px;width:230px;height:90px">' +
     '<div id="menu-backing" aria-hidden="true" style="position:absolute;inset:0;border-radius:14px"></div>' +
-    '<button id="menu-choice" role="menuitem" class="test_selectedFill" style="position:relative;width:210px;height:35px">Choice</button></div>')`);
+    '<button id="menu-choice" role="menuitem" class="test_selectedFill" style="position:relative;width:210px;height:35px">Choice</button></div>');
+    await Promise.resolve();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return ['menu-backing', 'menu-choice'].map(id => {
+      const element = document.getElementById(id);
+      const lens = element.getAttribute('data-dsh-bubble-lens') ?? element.getAttribute('data-dsh-sidebar-lens');
+      return Boolean(lens && getComputedStyle(element).backdropFilter.includes(lens));
+    });
+  })()`);
+  assert.deepEqual(firstMenuFrame, [true, true],
+    'A new menu lens must bind before its first painted frame');
   await poll(() => evaluate(lensInstalled('#menu-backing', 'regular') + ' && ' + lensInstalled('#menu-choice')),
     'The menu backing and selection need independent Web lenses', chromium);
+  const menuLensBindings = await evaluate(`(() => {
+    window.__menuLensObserver.disconnect();
+    return window.__menuLensBindings;
+  })()`);
+  assert.deepEqual(menuLensBindings.map(({target}) => target).sort(), ['menu-backing', 'menu-choice'],
+    'The menu backing and selection must both bind a lens');
+  assert.ok(menuLensBindings.every(({filterMounted}) => filterMounted),
+    'A lens must not replace the CSS blur before its SVG filter is mounted');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('#glass-menu')).backdropFilter"), 'none',
     'A filter on the portal root would reparent fixed submenus');
   await evaluate("document.querySelector('#glass-menu').remove()");
