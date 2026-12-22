@@ -1,0 +1,35 @@
+# Liquid Glass
+
+[简体中文](README.md) · English
+
+Add live refraction to chat bubbles and panels as text and wallpaper scroll beneath them.
+
+| Off | Clear | Regular |
+|---|---|---|
+| ![off user bubble](https://raw.githubusercontent.com/iBobby-DSH-Plugins/dsh-liquid-glass/main/docs/images/off.webp) | ![clear user bubble](https://raw.githubusercontent.com/iBobby-DSH-Plugins/dsh-liquid-glass/main/docs/images/clear.webp) | ![regular user bubble](https://raw.githubusercontent.com/iBobby-DSH-Plugins/dsh-liquid-glass/main/docs/images/regular.webp) |
+
+The same message over the optional [Cyrene theme](https://github.com/iBobby-DSH-Plugins/dsh-theme).
+
+Both materials were tested on DSH 0.3.0-rc.4 Web. Installation and loading were checked in an isolated rc.2 profile.
+
+## Install and use
+
+In DSH Desktop, open Plugins → Add plugin → Git repository and paste this URL. Quit and reopen DSH after installation.
+
+```text
+https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass.git
+```
+
+Open Settings → Liquid Glass to switch your message bubbles between Clear and Regular or turn the effect off.
+
+## Where does it appear?
+
+- **Clear** appears on New Session and the start cards in the right sidebar.
+- **Regular** appears on goals, tasks and queued messages. The bubble preference only affects your own messages.
+- Chromium supports live refraction. Other engines fall back to blur or solid colors. Reduced transparency or increased contrast gives reading areas a solid background.
+
+[Rendering notes](https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass/blob/main/docs/web-glass.md)
+
+## Sources and licensing
+
+Original code and documentation by iBobby use [MITNC-1.0](LICENSE). Material adapted from GANSGX/liquid-glass-css retains its [MIT license](https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass/blob/main/THIRD-PARTY-NOTICES.txt).
