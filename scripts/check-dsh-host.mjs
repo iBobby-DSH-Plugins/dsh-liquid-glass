@@ -5,9 +5,9 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-// This process runs using the official Desktop Electron executable in its CLI (Node) mode.
+// This process runs with the official npm runtime or Desktop Electron in Node mode.
 const [mode, resources, projectDir, name] = process.argv.slice(2);
-const runtimeDir = join(resources, 'app.asar', 'dsh');
+const runtimeDir = process.env.DSH_GLASS_WEB_RUNTIME || join(resources, 'app.asar', 'dsh');
 const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
 const require = createRequire(installAnchor);
 const load = specifier => import(pathToFileURL(require.resolve(specifier)));
@@ -23,7 +23,7 @@ if (mode === 'init') {
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor);
   const {ctx, shutdown} = await runProfile({
     environment: loadLayeredEnv('dsh'),
-    profile: 'desktop',
+    profile: process.env.DSH_GLASS_WEB_RUNTIME ? 'web' : 'desktop',
     resolvedProfile: {profile, installAnchor},
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],

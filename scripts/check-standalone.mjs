@@ -408,18 +408,23 @@ export async function checkStandalone(scratch, archive, manifest) {
   const app = resolve(process.env.DSH_GLASS_STOCK_APP || '/Applications/DeepSeek Harness.app');
   const chrome = resolve(process.env.DSH_GLASS_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
   const plist = (field) => execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${field}`, join(app, 'Contents', 'Info.plist')], {encoding: 'utf8'}).trim();
-  const dshVersion = plist('CFBundleShortVersionString');
+  // Use a stock npm runtime for Web checks when Desktop is on a different release.
+  const runtime = process.env.DSH_GLASS_WEB_RUNTIME;
+  const dshVersion = runtime
+    ? JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version
+    : plist('CFBundleShortVersionString');
   const resources = join(app, 'Contents', 'Resources');
-  const executable = join(app, 'Contents', 'MacOS', 'DeepSeek Harness');
-  const cli = join(resources, 'runtime', 'cli', 'bin', 'dsh');
+  const executable = runtime ? process.execPath : join(app, 'Contents', 'MacOS', 'DeepSeek Harness');
+  const cli = runtime ? join(runtime, 'node_modules/.bin/dsh') : join(resources, 'runtime', 'cli', 'bin', 'dsh');
   const home = join(scratch, 'home');
   const state = join(home, 'dsh');
-  const profile = join(state, 'profiles', 'desktop');
+  const profileName = runtime ? 'web' : 'desktop';
+  const profile = join(state, 'profiles', profileName);
   const browser = join(scratch, 'chrome');
   mkdirSync(home);
   mkdirSync(browser);
   const env = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: runtime ? process.env.PATH : '/usr/bin:/bin:/usr/sbin:/sbin',
     HOME: home,
     XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'),
@@ -428,18 +433,20 @@ export async function checkStandalone(scratch, archive, manifest) {
     DSH_HOME: state,
     DSH_CLIENT_VERSION: dshVersion,
     DSH_TELEMETRY_DISABLED: '1',
-    DSH_PRIMARY_RUNTIME: join(resources, 'runtime', 'primary-runtime'),
-    ELECTRON_RUN_AS_NODE: '1',
+    ...(runtime ? {DSH_GLASS_WEB_RUNTIME: runtime} : {
+      DSH_PRIMARY_RUNTIME: join(resources, 'runtime', 'primary-runtime'),
+      ELECTRON_RUN_AS_NODE: '1',
+    }),
   };
   const options = {cwd: scratch, env, stdio: 'inherit', timeout: 45_000};
   const hostArgs = mode => ['--expose-internals', hostScript, mode, resources, profile, manifest.name];
   execFileSync(executable, hostArgs('init'), options);
-  execFileSync(cli, ['plugin', '--profile', 'desktop', 'add', archive, '--offline'], options);
+  execFileSync(cli, ['plugin', '--profile', profileName, 'add', archive, '--offline'], options);
   const installed = JSON.parse(readFileSync(join(profile, 'node_modules', manifest.name, 'package.json'), 'utf8'));
   const profileManifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'));
   assert.equal(installed.version, manifest.version, 'Profile installed a different plugin version');
   assert.ok(profileManifest.dsh.profile.bundles.includes(manifest.name), 'Plugin missing from the isolated Profile selection');
-  console.log(`Official Desktop CLI installed ${manifest.name}@${manifest.version} in an isolated Profile.`);
+  console.log(`Official DSH CLI installed ${manifest.name}@${manifest.version} in an isolated Profile.`);
 
   let host, chromium, cdp;
   const hostLog = join(scratch, 'dsh-host.log');

@@ -10,7 +10,7 @@ Add live refraction to chat bubbles and panels as text and wallpaper scroll bene
 
 The same message over the optional [Cyrene theme](https://github.com/iBobby-DSH-Plugins/dsh-theme).
 
-Both materials were tested on DSH 0.3.0-rc.4 Web. Installation and loading were checked in an isolated rc.2 profile.
+Both materials were tested on DSH 0.4.0-rc.1 Web. Installation and loading were checked in an isolated Web profile. Desktop testing is pending.
 
 ## Install and use
 
