@@ -31,9 +31,11 @@ export function apply(ctx: ClientContext) {
     return () => { listeners.delete(listener); };
   };
   const snapshot = () => material;
+  let failed = false;
+  const saveFailed = () => failed;
   function setMaterial(value: Material) {
     material = value;
-    try { localStorage.setItem(materialKey, value); } catch { /* Keep the in-memory setting. */ }
+    try { localStorage.setItem(materialKey, value); failed = false; } catch { failed = true; }
     for (const listener of listeners) listener();
   }
 
@@ -48,6 +50,7 @@ export function apply(ctx: ClientContext) {
 
   function GlassSettings() {
     const bubbleMaterial = useSyncExternalStore(subscribe, snapshot);
+    const showError = useSyncExternalStore(subscribe, saveFailed);
     const [open, setOpen] = useState(false);
     const materials = [{id: 'clear', label: 'Clear（通透）'}, {id: 'regular', label: 'Regular（标准）'}];
     const row = {display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12} as const;
@@ -55,6 +58,7 @@ export function apply(ctx: ClientContext) {
       <div style={row}>
         <div style={{display: 'grid', gap: 4}}>
           用户气泡玻璃
+          {showError && <span role="alert">无法保存材质，当前修改仅在本页有效。</span>}
           <span style={{fontSize: 12, color: 'var(--dsw-alias-label-secondary)'}}>仅影响自己发送的消息。</span>
         </div>
         <Menu open={open} onClose={() => setOpen(false)} portal align="end"

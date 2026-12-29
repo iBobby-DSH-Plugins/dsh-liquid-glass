@@ -124,6 +124,14 @@ test('Web glass settings persist independent materials and emit only Web targets
     return opacity;
   }
 
+  const save = storage.setItem;
+  storage.setItem = () => { throw Error('denied'); };
+  materialSelect().props.onSelect('regular');
+  const error = () => settings().props.children.props.children[0].props.children.find(x => x?.props?.role === 'alert');
+  assert.ok(error());
+  storage.setItem = save;
+  materialSelect().props.onSelect('regular');
+  assert.equal(error(), undefined);
   const regularOpacity = checkEnabled('regular');
   materialSelect().props.onSelect('clear');
   assert.equal(stored.get('dsh-liquid-glass-material-v1'), 'clear');
