@@ -1,4 +1,4 @@
-插件只通过 Web 为 DeepSeek Harness 绘制 Liquid Glass。在「设置 → Liquid Glass」可为用户气泡选择 Clear 或 Regular 材质。
+插件只通过 Web 为 DeepSeek Harness 绘制 Liquid Glass。在「插件 → 我的 → 液态玻璃 → 设置」可为用户气泡选择 Clear 或 Regular 材质。
 
 ## 安装
 

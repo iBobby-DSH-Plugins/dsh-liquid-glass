@@ -20,7 +20,7 @@ In DSH Desktop, open Plugins → Add plugin → Git repository and paste this UR
 https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass.git
 ```
 
-Open Settings → Liquid Glass to switch your message bubbles between Clear and Regular or turn the effect off.
+Open Plugins → My plugins → Liquid Glass → Settings to switch your message bubbles between Clear and Regular. Use the DSH plugin enable or disable action to turn the effect on or off.
 
 ## Where does it appear?
 

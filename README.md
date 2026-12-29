@@ -20,7 +20,7 @@
 https://github.com/iBobby-DSH-Plugins/dsh-liquid-glass.git
 ```
 
-打开「设置 → Liquid Glass」，在用户气泡上试试 Clear 和 Regular，或关闭玻璃效果。
+打开「插件 → 我的 → 液态玻璃 → 设置」，为用户气泡选择 Clear 或 Regular。使用 DSH 的「启用插件」或「停用插件」控制玻璃效果。
 
 ## 哪些地方会变化？
 

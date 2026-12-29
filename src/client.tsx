@@ -1,11 +1,13 @@
-import { Button, IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import React, {useMemo, useState, useSyncExternalStore} from 'react';
 import type {ComponentType} from 'react';
 import {WebRefraction} from './web-refraction';
 import {glassSurfaces} from './surfaces';
-import {enabledKey, materialKey, readMaterial, type Material} from './preferences';
+import {materialKey, readMaterial, type Material} from './preferences';
 
-type Slot = {name: string; id: string; order: number; label?: string};
+type Slot =
+  | {name: 'shell.overlay'; id: string; order: number}
+  | {name: 'plugins.bundle.config'; key: string};
 interface ClientContext {
   slots: {
     inject(name: string, register: () => unknown): void;
@@ -16,15 +18,10 @@ interface ClientContext {
 export const inject = ['slots'];
 
 export function apply(ctx: ClientContext) {
-  type Settings = {enabled: boolean; bubbleMaterial: Material};
-  const keys = {enabled: enabledKey, bubbleMaterial: materialKey};
-  let settings: Settings = {enabled: true, bubbleMaterial: 'clear'};
+  let material: Material = 'clear';
   try {
-    settings = {
-      enabled: localStorage.getItem(enabledKey) !== 'false',
-      bubbleMaterial: readMaterial(localStorage),
-    };
-    localStorage.setItem(materialKey, settings.bubbleMaterial);
+    material = readMaterial(localStorage);
+    localStorage.setItem(materialKey, material);
   } catch {
     // Use the in-memory setting when storage is unavailable.
   }
@@ -33,17 +30,16 @@ export function apply(ctx: ClientContext) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   };
-  const snapshot = () => settings;
-  function update<K extends keyof Settings>(key: K, value: Settings[K]) {
-    settings = {...settings, [key]: value};
-    try { localStorage.setItem(keys[key], String(value)); } catch { /* Keep the in-memory setting. */ }
+  const snapshot = () => material;
+  function setMaterial(value: Material) {
+    material = value;
+    try { localStorage.setItem(materialKey, value); } catch { /* Keep the in-memory setting. */ }
     for (const listener of listeners) listener();
   }
 
   function GlassSurfaces() {
-    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
+    const bubbleMaterial = useSyncExternalStore(subscribe, snapshot);
     const {webTargets, css} = useMemo(() => glassSurfaces(bubbleMaterial), [bubbleMaterial]);
-    if (!enabled) return null;
     return <>
       <style data-dsh-liquid-glass="">{css}</style>
       <WebRefraction key={bubbleMaterial} targets={webTargets}/>
@@ -51,35 +47,34 @@ export function apply(ctx: ClientContext) {
   }
 
   function GlassSettings() {
-    const {enabled, bubbleMaterial} = useSyncExternalStore(subscribe, snapshot);
+    const bubbleMaterial = useSyncExternalStore(subscribe, snapshot);
     const [open, setOpen] = useState(false);
     const materials = [{id: 'clear', label: 'Clear（通透）'}, {id: 'regular', label: 'Regular（标准）'}];
-    return <section style={{display: 'grid', gap: 24, maxWidth: 720, color: 'var(--dsw-alias-label-primary)'}}>
-      <h2 style={{margin: 0, fontSize: 16, lineHeight: '24px', fontWeight: 500}}>Liquid Glass</h2>
-      <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
-        启用 Liquid Glass
-        <Switch checked={enabled} label="启用 Liquid Glass" onChange={value => update('enabled', value)}/>
-      </div>
-      {enabled && <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
-        用户气泡玻璃
+    const row = {display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12} as const;
+    return <section aria-label="玻璃效果" style={{display: 'grid', gap: 20, fontSize: 13, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)'}}>
+      <div style={row}>
+        <div style={{display: 'grid', gap: 4}}>
+          用户气泡玻璃
+          <span style={{fontSize: 12, color: 'var(--dsw-alias-label-secondary)'}}>仅影响自己发送的消息。</span>
+        </div>
         <Menu open={open} onClose={() => setOpen(false)} portal align="end"
           items={materials} selectedId={bubbleMaterial}
           onSelect={id => {
             setOpen(false);
-            const value = id === 'regular' ? 'regular' : 'clear';
-            update('bubbleMaterial', value);
+            setMaterial(id === 'regular' ? 'regular' : 'clear');
           }}
           anchor={<Button variant="outline" aria-label="用户气泡玻璃" aria-haspopup="menu"
             aria-expanded={open} onClick={() => setOpen(!open)}>
             {materials.find(item => item.id === bubbleMaterial)?.label}<IconChevronDownOutlineRegular />
           </Button>} />
-      </div>}
-      {enabled && <p>当前使用 Web 玻璃。</p>}
+      </div>
     </section>;
   }
 
-  const register = (name: string, id: string, order: number, component: ComponentType, label?: string) =>
-    ctx.slots.inject(name, () => ctx.slots.register({name, id, order, label}, component));
-  register('shell.overlay', 'dsh-liquid-glass-surfaces', 10, GlassSurfaces);
-  register('settings.section', 'dsh-liquid-glass-settings', 1060, GlassSettings, 'Liquid Glass');
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+    {name: 'shell.overlay', id: 'dsh-liquid-glass-surfaces', order: 10}, GlassSurfaces,
+  ));
+  ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
+    {name: 'plugins.bundle.config', key: '@local/dsh-liquid-glass'}, GlassSettings,
+  ));
 }

@@ -1,4 +1,4 @@
-Liquid Glass for DeepSeek Harness, drawn entirely on the Web. Choose Clear or Regular for your message bubbles in Settings → Liquid Glass.
+Liquid Glass for DeepSeek Harness, drawn entirely on the Web. Choose Clear or Regular for your message bubbles in Plugins → My plugins → Liquid Glass → Settings.
 
 ## Installation
 

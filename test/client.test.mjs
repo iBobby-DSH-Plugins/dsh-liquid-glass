@@ -13,7 +13,7 @@ function load(storage, react = React) {
   runInNewContext(code, {window: {__ModuleLoader__: {load(value) { module = value; }}}, localStorage: storage});
   assert.equal(module.id, '@local/dsh-liquid-glass');
   return module.factory(specifier => {
-    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return {Switch: 'button', Menu: 'menu', Button: 'button', IconChevronDownOutlineRegular: 'svg'};
+    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return {Menu: 'menu', Button: 'button', IconChevronDownOutlineRegular: 'svg'};
     if (specifier === 'react-dom') return {flushSync: callback => callback()};
     assert.equal(specifier, 'react');
     return react;
@@ -27,13 +27,13 @@ test('Client registers shared Web surfaces and settings', () => {
     inject: (name, callback) => callback(),
     register: (slot, component) => registered.set(slot.name, {slot, component}),
   }});
-  assert.deepEqual([...registered.keys()], ['shell.overlay', 'settings.section']);
-  assert.equal(registered.get('settings.section').slot.label, 'Liquid Glass');
+  assert.deepEqual([...registered.keys()], ['shell.overlay', 'plugins.bundle.config']);
+  assert.equal(registered.get('plugins.bundle.config').slot.key, '@local/dsh-liquid-glass');
   assert.equal(typeof registered.get('shell.overlay').component, 'function');
 });
 
 test('Web glass settings persist independent materials and emit only Web targets', () => {
-  const stored = new Map([['dsh-liquid-glass-material-v1', 'regular']]);
+  const stored = new Map([['dsh-liquid-glass-material-v1', 'regular'], ['dsh-liquid-glass-enabled-v1', 'false']]);
   const storage = {getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)};
   const react = {
     ...React, useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
@@ -48,18 +48,18 @@ test('Web glass settings persist independent materials and emit only Web targets
     }});
     return components;
   }
-  const checkbox = settings => settings().props.children[1].props.children[1];
 
   let components = mount();
   const surfaces = () => components.get('shell.overlay')();
-  const settings = () => components.get('settings.section')();
-  const materialSelect = () => settings().props.children[2].props.children.at(-1);
+  const settings = () => components.get('plugins.bundle.config')();
+  const materialSelect = () => settings().props.children.props.children.at(-1);
   const styleProps = () => surfaces().props.children[0].props;
   assert.equal(styleProps()['data-dsh-native-targets'], undefined);
   assert.equal(styleProps()['data-dsh-plugin-tabs'], undefined);
-  assert.equal(settings().props.children[3].props.children, '当前使用 Web 玻璃。');
+  assert.equal(React.Children.count(settings().props.children), 1);
+  assert.equal(materialSelect().type, 'menu');
+  assert.doesNotMatch(code, /启用 Liquid Glass|dsh-liquid-glass-enabled-v1/);
   function checkEnabled(bubbleMaterial) {
-    assert.ok(checkbox(settings).props.checked);
     const [style, refraction] = surfaces().props.children;
     assert.equal(style.type, 'style');
     assert.equal(style.props['data-dsh-liquid-glass'], '');
@@ -129,15 +129,8 @@ test('Web glass settings persist independent materials and emit only Web targets
   assert.equal(stored.get('dsh-liquid-glass-material-v1'), 'clear');
   assert.ok(regularOpacity > checkEnabled('clear'));
   materialSelect().props.onSelect('regular');
-  checkbox(settings).props.onChange(false);
-  assert.equal(checkbox(settings).props.checked, false);
-  assert.equal(surfaces(), null);
   assert.equal(stored.get('dsh-liquid-glass-enabled-v1'), 'false');
-
   components = mount();
-  assert.equal(checkbox(settings).props.checked, false);
-  assert.equal(surfaces(), null);
-  checkbox(settings).props.onChange(true);
   checkEnabled('regular');
   assert.equal(materialSelect().props.selectedId, 'regular');
 });
