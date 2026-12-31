@@ -10,7 +10,7 @@
 
 同一条消息，背景使用[昔涟主题](https://github.com/iBobby-DSH-Plugins/dsh-theme)。主题可选。
 
-已在 DSH 0.4.0-rc.1 Web 验证两种材质，已验证隔离安装和加载，尚未在 Desktop 实测。
+已验证 DSH 0.4.0-rc.2 的源码、自动化检查及隔离 Web 加载，尚未完成 Desktop 实测。
 
 ## 安装与使用
 
